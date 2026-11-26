@@ -6,7 +6,8 @@ import { logger, logSecurityEvent } from '../../lib/logger.js'
 import { markMessageOutcome } from '../../lib/lifecycle/attribution.js'
 
 /**
- * POST /api/email/webhook: Resend delivery events (signed with Svix).
+ * POST /api/email/webhook: Resend delivery events (signed with Svix). Marketing stream.
+ * Transactional events from Zoho CPaaS arrive at /api/email/cpaas-webhook (cpaas-webhook.ts).
  *
  * - email.bounced (permanent) and email.complained suppress the address on every user and
  *   lead that has it: no further email except a password reset the person asks for.
@@ -25,7 +26,7 @@ interface ResendEvent {
   }
 }
 
-type Suppression = 'bounced' | 'complained'
+export type Suppression = 'bounced' | 'complained'
 
 function recipients(event: ResendEvent): string[] {
   const to = event.data?.to
@@ -39,7 +40,7 @@ function isHardBounce(event: ResendEvent): boolean {
   return type !== 'transient' && type !== 'undetermined'
 }
 
-async function suppress(payload: Payload, email: string, reason: Suppression): Promise<number> {
+export async function suppress(payload: Payload, email: string, reason: Suppression): Promise<number> {
   let updated = 0
   const users = await payload.find({ collection: 'users', where: { email: { equals: email } }, limit: 5, depth: 0, overrideAccess: true })
   for (const user of users.docs) {
@@ -54,7 +55,7 @@ async function suppress(payload: Payload, email: string, reason: Suppression): P
   return updated
 }
 
-async function markMessage(payload: Payload, providerId: string | undefined, field: 'openedAt' | 'clickedAt', at: string): Promise<string | null> {
+export async function markMessage(payload: Payload, providerId: string | undefined, field: 'openedAt' | 'clickedAt', at: string): Promise<string | null> {
   if (!providerId) return null
   const result = await payload.find({ collection: 'messages', where: { providerId: { equals: providerId } }, limit: 1, depth: 0, overrideAccess: true })
   const message = result.docs[0] as unknown as { id: number; personKey?: string; openedAt?: string | null; clickedAt?: string | null } | undefined
@@ -63,7 +64,7 @@ async function markMessage(payload: Payload, providerId: string | undefined, fie
   return message.personKey ?? null
 }
 
-async function markEngaged(payload: Payload, personKey: string | null, emails: string[], at: string): Promise<void> {
+export async function markEngaged(payload: Payload, personKey: string | null, emails: string[], at: string): Promise<void> {
   const [type, rawId] = personKey?.split(':') ?? []
   const id = Number(rawId)
   if (type === 'user' && id) {

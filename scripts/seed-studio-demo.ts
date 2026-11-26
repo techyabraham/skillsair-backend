@@ -5,7 +5,7 @@
  * and laptop applications, spread over the last 30 days.
  *
  * Safety: refuses to run unless DATABASE_URI points at localhost/127.0.0.1, NODE_ENV is not
- * production, no RESEND_API_KEY / WHATSAPP_ACCESS_TOKEN is set, and `--yes-local` is passed.
+ * production, no RESEND_API_KEY / CPAAS_SEND_MAIL_TOKEN / WHATSAPP_ACCESS_TOKEN is set, and `--yes-local` is passed.
  * Never run it against staging or production. All demo people use @studio-demo.test emails.
  *
  *   node --loader ts-node/esm scripts/seed-studio-demo.ts --yes-local
@@ -28,6 +28,7 @@ function assertLocal() {
     !['localhost', '127.0.0.1', '::1'].includes(host) && `DATABASE_URI host is "${host}", not localhost`,
     process.env.NODE_ENV === 'production' && 'NODE_ENV is production',
     process.env.RESEND_API_KEY && 'RESEND_API_KEY is set (emails could be sent)',
+    process.env.CPAAS_SEND_MAIL_TOKEN && 'CPAAS_SEND_MAIL_TOKEN is set (emails could be sent)',
     process.env.WHATSAPP_ACCESS_TOKEN && 'WHATSAPP_ACCESS_TOKEN is set (messages could be sent)',
   ].filter(Boolean)
   if (problems.length) {
