@@ -1,5 +1,7 @@
 import { Resend } from 'resend'
 import { logger } from './logger.js'
+import { sendViaCpaas } from './cpaas.js'
+import { providerFor, type EmailStream } from './email-provider.js'
 import { emailVerification, passwordReset } from '../emails/index.js'
 import { accountAccessExtended } from '../emails/account-access-extended.js'
 import { accountAdminEnrolment, type AccountAdminEnrolmentData } from '../emails/account-admin-enrolment.js'
@@ -28,18 +30,20 @@ export interface EmailContent {
 }
 
 /**
- * Two sending streams on separate subdomains, so a marketing complaint can never block a
- * receipt: transactional (receipts, account, the offer someone asked for) and marketing
- * (sales sequences, nudges, reminders). Both use one sender name, and replies go to a
- * monitored inbox that Imisi reads.
+ * Two sending streams on separate subdomains (see email-provider.ts). Transactional goes through
+ * Zoho CPaaS (formerly ZeptoMail) when CPAAS_SEND_MAIL_TOKEN is set; marketing always goes through
+ * Resend. Both use one sender name, and replies go to a monitored inbox that Imisi reads.
+ *
+ * This file keeps its old name so the many importers don't change; it is now the provider-neutral
+ * entry point (sendEmail) plus the account email templates.
  */
-export type EmailStream = 'transactional' | 'marketing'
+export type { EmailStream }
 
 export interface SendEmailOptions {
   stream?: EmailStream
   /** Extra headers, e.g. List-Unsubscribe for marketing and service email. */
   headers?: Record<string, string>
-  /** Resend tags, e.g. { track: 'A', step: 'A1' }; letters, numbers, _ and - only. */
+  /** Resend tags, e.g. { track: 'A', step: 'A1' }; letters, numbers, _ and - only. Not sent via CPAAS, which has no tags. */
   tags?: Record<string, string>
 }
 
@@ -48,29 +52,56 @@ const FROM_TRANSACTIONAL = process.env.EMAIL_FROM_TRANSACTIONAL ?? process.env.E
 const FROM_MARKETING = process.env.EMAIL_FROM_MARKETING ?? 'imisi@mail.skillsair.com'
 const REPLY_TO = process.env.EMAIL_REPLY_TO ?? 'hello@skillsair.com'
 
-export function senderAddress(stream: EmailStream): string {
+export function senderParts(stream: EmailStream): { name: string; address: string } {
   // Studio (Email settings) can change the display name; the addresses stay as configured.
-  return `${getSettings().senderName || EMAIL_SENDER_NAME} <${stream === 'marketing' ? FROM_MARKETING : FROM_TRANSACTIONAL}>`
+  return { name: getSettings().senderName || EMAIL_SENDER_NAME, address: stream === 'marketing' ? FROM_MARKETING : FROM_TRANSACTIONAL }
 }
 
-/** Sends one email and returns Resend's email id (used to match bounce and click webhooks). */
+export function senderAddress(stream: EmailStream): string {
+  const { name, address } = senderParts(stream)
+  return `${name} <${address}>`
+}
+
+async function sendWithResend(to: string, content: EmailContent, stream: EmailStream, options: SendEmailOptions): Promise<string | null> {
+  const result = await getClient().emails.send({
+    from: senderAddress(stream),
+    to,
+    replyTo: REPLY_TO,
+    subject: content.subject,
+    html: content.html,
+    text: content.text,
+    ...(options.headers ? { headers: options.headers } : {}),
+    ...(options.tags ? { tags: Object.entries(options.tags).map(([name, value]) => ({ name, value: value.replace(/[^A-Za-z0-9_-]/g, '_') })) } : {}),
+  })
+  if (result.error) throw new Error(`${result.error.name}: ${result.error.message}`)
+  return result.data?.id ?? null
+}
+
+async function sendWithCpaas(to: string, content: EmailContent, stream: EmailStream, options: SendEmailOptions): Promise<string | null> {
+  const result = await sendViaCpaas({
+    from: senderParts(stream),
+    to: [{ address: to.trim() }],
+    replyTo: { address: REPLY_TO },
+    subject: content.subject,
+    html: content.html,
+    text: content.text,
+    ...(options.headers ? { headers: options.headers } : {}),
+  })
+  logger.debug({ requestId: result.requestId, stream }, 'email_sent_cpaas')
+  return result.clientReference
+}
+
+/**
+ * Sends one email and returns the id stored as the message's providerId: Resend's email id, or
+ * the CPAAS client reference. Webhook events carry the same id back (used to match bounce and click events).
+ */
 export async function sendEmail(to: string, content: EmailContent, options: SendEmailOptions = {}): Promise<string | null> {
   const stream = options.stream ?? 'transactional'
+  const provider = providerFor(stream)
   try {
-    const result = await getClient().emails.send({
-      from: senderAddress(stream),
-      to,
-      replyTo: REPLY_TO,
-      subject: content.subject,
-      html: content.html,
-      text: content.text,
-      ...(options.headers ? { headers: options.headers } : {}),
-      ...(options.tags ? { tags: Object.entries(options.tags).map(([name, value]) => ({ name, value: value.replace(/[^A-Za-z0-9_-]/g, '_') })) } : {}),
-    })
-    if (result.error) throw new Error(`${result.error.name}: ${result.error.message}`)
-    return result.data?.id ?? null
+    return provider === 'cpaas' ? await sendWithCpaas(to, content, stream, options) : await sendWithResend(to, content, stream, options)
   } catch (err) {
-    logger.error({ err, stream, subject: content.subject }, 'email_send_failed')
+    logger.error({ err, stream, provider, subject: content.subject }, 'email_send_failed')
     throw err
   }
 }

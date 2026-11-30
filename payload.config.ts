@@ -6,7 +6,7 @@ import { postgresAdapter } from '@payloadcms/db-postgres'
 import { lexicalEditor } from '@payloadcms/richtext-lexical'
 import { s3Storage } from '@payloadcms/storage-s3'
 import { seoPlugin } from '@payloadcms/plugin-seo'
-import { resendAdapter } from '@payloadcms/email-resend'
+import { transactionalEmailAdapter } from './src/lib/payload-email-adapter.js'
 
 import { Users } from './src/collections/Users.js'
 import { Media } from './src/collections/Media.js'
@@ -103,6 +103,7 @@ import { newsletterSubscribeEndpoint } from './src/endpoints/newsletter/subscrib
 import { getOfferEndpoint } from './src/endpoints/offers/get.js'
 import { getEmailPreferencesEndpoint, saveEmailPreferencesEndpoint, oneClickUnsubscribeEndpoint, unsubscribeLandingEndpoint } from './src/endpoints/email/preferences.js'
 import { resendWebhookEndpoint } from './src/endpoints/email/webhook.js'
+import { cpaasWebhookEndpoint } from './src/endpoints/email/cpaas-webhook.js'
 import { emailPreviewEndpoint } from './src/endpoints/email/preview.js'
 import { emailEditorEndpoints } from './src/endpoints/email/editor.js'
 import { myPlansEndpoint, studioPlanResetEndpoint } from './src/endpoints/courses/plan.js'
@@ -240,8 +241,7 @@ export default buildConfig(mountPrefixedEndpoints({
     migrationDir: path.resolve(dirname, 'src/payload-migrations'),
   }),
   editor: lexicalEditor({}),
-  email: resendAdapter({
-    apiKey: process.env.RESEND_API_KEY ?? '',
+  email: transactionalEmailAdapter({
     defaultFromAddress: process.env.EMAIL_FROM_TRANSACTIONAL ?? process.env.EMAIL_FROM ?? 'imisi@notify.skillsair.com',
     defaultFromName: process.env.EMAIL_FROM_NAME ?? 'Imisi from SkillsAir',
   }),
@@ -347,6 +347,7 @@ export default buildConfig(mountPrefixedEndpoints({
     oneClickUnsubscribeEndpoint,
     unsubscribeLandingEndpoint,
     resendWebhookEndpoint,
+    cpaasWebhookEndpoint,
     emailPreviewEndpoint,
     ...emailEditorEndpoints,
     updateCardEndpoint,

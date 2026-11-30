@@ -67,6 +67,7 @@ async function boot(): Promise<Payload> {
   process.env.PAYLOAD_MIGRATING = 'true'
   delete process.env.PGBOUNCER_URL
   delete process.env.RESEND_API_KEY
+  delete process.env.CPAAS_SEND_MAIL_TOKEN
   process.env.PAYLOAD_SECRET ||= 'test-payload-secret-not-for-production-use'
   process.env.JWT_SECRET ||= 'test-jwt-secret-not-for-production-use-0123456789'
   process.env.ENCRYPTION_KEY ||= '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'

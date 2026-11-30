@@ -44,7 +44,7 @@ Rollback tags were already on the remotes before this work: `pre-rebuild-backend
    ```
    You need one value for `BFF_SHARED_SECRET` (the **same** value on both services) and one for `WHATSAPP_VERIFY_TOKEN`.
 3. **Submit the 8 WhatsApp templates now.** Meta's review can take a few days. The exact names, copy, buttons and sample values are in `skillsair-backend/docs/whatsapp-templates.md`. You can deploy safely before approval: nothing is sent while `WHATSAPP_ENABLED` is not `true`.
-4. **Resend:** make sure the domain used by `EMAIL_FROM` is verified in Resend, because the offer and follow-up emails are sent from it.
+4. **Email provider:** transactional email (receipts, password resets, the offer someone asked for) goes through Zoho CPaaS once `CPAAS_SEND_MAIL_TOKEN` is set; until then, and always for marketing, it uses Resend. Make sure the domains are verified with the right provider: `docs/email-deliverability.md` (section 7 for CPAAS).
 5. **Build check.** The frontend has not been built locally, because AGENTS.md asks agents not to run `npm run build`. TypeScript, lint and runtime checks against a local backend all pass. The production Docker build runs `npm run build`, so do the first deploy to a **staging** application if you have one, or watch the first production build log closely.
 
 ---
@@ -248,7 +248,7 @@ Optional extra checks:
 ## 9. Lifecycle emails (email-lifecycle/phase-1)
 
 1. Run migrations `20261017_090000_email_lifecycle`, `20261018_090000_email_content` and `20261018_120000_message_outcomes`, then once: `npm run migrate:followups -- --execute`.
-2. Set up the sender domains, DMARC and the Resend webhook: `docs/email-deliverability.md`. Set `RESEND_WEBHOOK_SECRET`.
+2. Set up the sender domains, DMARC and the webhooks: `docs/email-deliverability.md`. Set `RESEND_WEBHOOK_SECRET`, and for Zoho CPaaS `CPAAS_SEND_MAIL_TOKEN` and `CPAAS_WEBHOOK_AUTH_KEY`.
 3. Submit WhatsApp templates 8–13 (`docs/whatsapp-templates.md`).
 4. Leave `LIFECYCLE_DRY_RUN=true` for 48 hours, then check `npm run lifecycle:dry-run`.
 5. Switch tracks on one at a time with `LIFECYCLE_DRY_RUN=false` and `LIFECYCLE_LIVE_TRACKS` (T,D → B → A → I → R → C → G → X).

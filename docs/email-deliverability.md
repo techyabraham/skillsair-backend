@@ -1,11 +1,11 @@
 # Email deliverability: sender setup for SkillsAir
 
-SkillsAir sends email through Resend on two subdomains, so a marketing complaint can never stop a receipt or a password reset from arriving.
+SkillsAir sends email on two subdomains, so a marketing complaint can never stop a receipt or a password reset from arriving. **Transactional email goes through Zoho CPaaS** (formerly ZeptoMail) once `CPAAS_SEND_MAIL_TOKEN` is set, and through Resend until then. **Marketing and service email always goes through Resend**: Zoho CPaaS is for transactional email only and does not allow marketing or bulk sending, so don't point the marketing stream at it. Sections 1 to 6 below describe the Resend side; section 7 covers Zoho CPaaS.
 
 | Stream | Address (env) | Used for |
 |---|---|---|
-| Transactional | `EMAIL_FROM_TRANSACTIONAL` = `imisi@notify.skillsair.com` | Receipts, payment failed, access paused, cancellation, completion, certificate, password reset, verification, the offer someone just asked for |
-| Marketing and service | `EMAIL_FROM_MARKETING` = `imisi@mail.skillsair.com` | Sales sequences (Tracks A, B2–B3, R, C, G, X), learning nudges, upcoming-charge and expiring-card notices |
+| Transactional (Zoho CPaaS, or Resend until it is set up) | `EMAIL_FROM_TRANSACTIONAL` = `imisi@notify.skillsair.com` | Receipts, payment failed, access paused, cancellation, completion, certificate, password reset, verification, the offer someone just asked for |
+| Marketing and service (always Resend) | `EMAIL_FROM_MARKETING` = `imisi@mail.skillsair.com` | Sales sequences (Tracks A, B2–B3, R, C, G, X), learning nudges, upcoming-charge and expiring-card notices |
 
 - The sender name is always **Imisi from SkillsAir** (`EMAIL_FROM_NAME`). Don't change it; people learn to recognise it.
 - Replies go to `EMAIL_REPLY_TO` = `hello@skillsair.com`, which Imisi reads. Never send from a `noreply@` address.
@@ -94,3 +94,44 @@ Transactional email on `notify.skillsair.com` doesn't need a warm-up, because th
 - [ ] Webhook added and `RESEND_WEBHOOK_SECRET` set; a test bounce (Resend's `bounced@resend.dev`) marks the address suppressed
 - [ ] Gmail shows its **Unsubscribe** link next to the sender on a marketing test email
 - [ ] `hello@skillsair.com` is monitored for replies
+
+## 7. Zoho CPaaS for the transactional stream (formerly ZeptoMail)
+
+Only `notify.skillsair.com` moves. `mail.skillsair.com` stays on Resend.
+
+**Set up (in the Zoho CPaaS console)**
+1. Create an **Agent** for SkillsAir and add the sending domain `notify.skillsair.com`.
+2. Add the DNS records Zoho shows for it (DKIM and the bounce or return-path record), exactly as shown, and wait for **Verified**. Keep the existing SPF and DMARC records; add Zoho to SPF only if Zoho tells you to for this domain.
+3. Copy the Agent's **send mail token** (Agent > SMTP/API > API). Create a **bounce address** under the Agent's domain if you want one (optional).
+4. Note which data centre your account is in. The default API host is `https://cpaas.zoho.com/v1.1/email`; for another region set `CPAAS_API_URL` (for example `https://cpaas.zoho.eu/v1.1/email`).
+
+**Backend environment**
+
+| Variable | Value |
+|---|---|
+| `CPAAS_SEND_MAIL_TOKEN` | The Agent's send mail token (with or without the `Zoho-enczapikey ` prefix). Setting it switches transactional email to CPAAS. |
+| `CPAAS_API_URL` | Optional. Your data centre's host if it is not `cpaas.zoho.com`. |
+| `CPAAS_BOUNCE_ADDRESS` | Optional. A verified bounce address under the Agent's domain. |
+| `CPAAS_WEBHOOK_AUTH_KEY` | The Authentication Key you set on the Agent's Webhooks tab (below). |
+| `EMAIL_PROVIDER_TRANSACTIONAL` | Optional. `resend` forces Resend (the instant rollback); `cpaas` forces CPAAS. Leave unset to follow the token. |
+
+Keep `RESEND_API_KEY` set: marketing needs it, and it is the fallback for rollback.
+
+**Webhook (bounces and complaints)**
+- In the Agent: **Webhooks > Add Webhook**, URL `https://<backend host>/api/email/cpaas-webhook`. Tick **Hard bounced**, **Soft bounced** and **Feedback loop**. Opens and clicks are off because tracking is off for transactional email.
+- **Authentication Key** (top right of the Webhooks tab): set a long random value and put the same value in `CPAAS_WEBHOOK_AUTH_KEY`. Requests without a valid `producer-signature` are rejected with 401.
+- Use **Send Test** for Hard bounce and check the backend log shows no `webhook_signature_failure`. The signature check follows Zoho's published sample code but has only been tested against locally generated signatures, so this step matters.
+- The backend does the same as for Resend: a hard bounce or complaint suppresses the address; a soft bounce is ignored. Events are matched to the message log by the `client_reference` the backend sends, which is stored as the message's `providerId`.
+
+**Differences from Resend to know about**
+- No tags: the `track` and `step` tags that Resend shows in its dashboard are not sent to CPAAS. Use the Studio lifecycle view for per-step numbers.
+- Click and open tracking is off for transactional email, as it was on Resend.
+- The Zoho console, not Resend's, is where to look for delivery problems on transactional email.
+
+**Cutover checklist**
+- [ ] `notify.skillsair.com` shows Verified in the Zoho Agent; a Gmail test shows SPF, DKIM and DMARC `PASS`
+- [ ] `CPAAS_SEND_MAIL_TOKEN` and `CPAAS_WEBHOOK_AUTH_KEY` set on the backend; backend restarted
+- [ ] Trigger a password reset to your own address; it arrives from `Imisi from SkillsAir <imisi@notify.skillsair.com>` and the Reply-To is `hello@skillsair.com`
+- [ ] Webhook **Send Test** (Hard bounced) is accepted
+- [ ] A marketing test email still goes out through Resend (check the Resend dashboard)
+- [ ] To roll back: set `EMAIL_PROVIDER_TRANSACTIONAL=resend` and restart

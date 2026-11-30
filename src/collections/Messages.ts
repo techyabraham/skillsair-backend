@@ -70,7 +70,7 @@ export const Messages: CollectionConfig = {
       ],
     },
     { name: 'skipReason', type: 'text' },
-    { name: 'providerId', type: 'text', index: true, admin: { description: 'Resend email id or Meta message id.' } },
+    { name: 'providerId', type: 'text', index: true, admin: { description: 'Resend email id, Zoho CPaaS client reference, or Meta message id.' } },
     { name: 'sentAt', type: 'date', required: true, index: true },
     { name: 'openedAt', type: 'date' },
     { name: 'clickedAt', type: 'date' },
