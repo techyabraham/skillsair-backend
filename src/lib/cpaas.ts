@@ -113,14 +113,15 @@ interface CpaasErrorBody {
   error?: { code?: unknown; message?: unknown; details?: Array<{ message?: unknown; target?: unknown }> }
 }
 
-function describeFailure(status: number, body: CpaasErrorBody | null): CpaasError {
+function describeFailure(status: number, body: CpaasErrorBody | null, token: string): CpaasError {
   const data = body && !Array.isArray(body.data) ? body.data : undefined
+  const redact = (value: string): string => value.split(token).join('[redacted]')
   const code = [body?.error?.code, data?.error_code].find((value) => typeof value === 'string') as string | undefined
   const detail = body?.error?.details?.find((entry) => typeof entry?.message === 'string')
   const message =
     [body?.error?.message, data?.message, body?.message].find((value) => typeof value === 'string') ?? 'request failed'
   const target = typeof detail?.target === 'string' ? ` (${detail.target}: ${String(detail.message)})` : ''
-  return new CpaasError(status, code ?? null, `${String(message)}${target}`)
+  return new CpaasError(status, code ? redact(code) : null, redact(`${String(message)}${target}`))
 }
 
 /** Sends one email through CPAAS. Throws CpaasError on a non-2xx answer. The token is never logged or thrown. */
@@ -135,7 +136,7 @@ export async function sendViaCpaas(message: CpaasMessage): Promise<CpaasResult> 
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   })
   const body = (await response.json().catch(() => null)) as CpaasErrorBody | null
-  if (!response.ok) throw describeFailure(response.status, body)
+  if (!response.ok) throw describeFailure(response.status, body, token)
   return {
     requestId: typeof body?.request_id === 'string' ? body.request_id : null,
     clientReference: payload.client_reference as string,

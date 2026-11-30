@@ -138,7 +138,7 @@ describe('sendViaCpaas', () => {
 
   it('throws a CpaasError that names the failure but never the token', async () => {
     process.env.CPAAS_SEND_MAIL_TOKEN = 'secret-token'
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ data: { error_code: 'TM_3004', message: 'Invalid request' }, message: 'error' }), { status: 400 })))
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ data: { error_code: 'TM_3004', message: 'Invalid request secret-token' }, message: 'error' }), { status: 400 })))
     const error = await sendViaCpaas(base).catch((err: unknown) => err)
     expect(error).toBeInstanceOf(CpaasError)
     expect((error as CpaasError).status).toBe(400)
