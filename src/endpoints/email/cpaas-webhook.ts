@@ -84,7 +84,7 @@ function recipientsOf(message: CpaasEventMessage): string[] {
     }
   }
   const to = addresses(message.email_info?.to)
-  return [...new Set(to.length > 0 ? to : named)]
+  return [...new Set(named.length > 0 ? named : to)]
 }
 
 function eventTime(message: CpaasEventMessage): string {

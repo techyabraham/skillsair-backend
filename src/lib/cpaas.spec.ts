@@ -190,6 +190,14 @@ describe('parseCpaasEvents', () => {
   it('turns a hard bounce into a suppression for the recipient', () => {
     const [event] = parseCpaasEvents({ event_name: ['hardbounce'], event_message: [{ email_info: info, event_data: { details: [{ time: '2026-11-26T10:00:00Z' }] } }] })
     expect(event).toMatchObject({ kind: 'hard_bounce', providerId: 'cpaas-abc', emails: ['ada@example.com'], at: '2026-11-26T10:00:00.000Z' })
+    const [named] = parseCpaasEvents({
+      event_name: ['hardbounce'],
+      event_message: [{
+        email_info: { ...info, to: [...info.to, { email_address: { address: 'another@example.com' } }] },
+        event_data: { details: [{ bounced_recipient: 'BOUNCED@example.com' }] },
+      }],
+    })
+    expect(named?.emails).toEqual(['bounced@example.com'])
   })
 
   it('ignores soft bounces and unknown events', () => {
