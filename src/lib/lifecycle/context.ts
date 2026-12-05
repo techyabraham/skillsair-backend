@@ -175,6 +175,10 @@ export interface MessageData {
   billingUrl: string
   updateCardUrl: string
   certificateCheckoutUrl: string
+  /** The programme has a published final exam: the certificate fee unlocks it, passing issues the certificate. */
+  hasFinalExam: boolean
+  /** The final exam intro page (the dashboard card links here too). */
+  examUrl: string
   laptopUrl: string
   // Window and prices
   windowOpen: boolean
@@ -230,10 +234,32 @@ export interface MessageData {
   // WhatsApp helpers
   resumeCode: string | null
   orderReference: string | null
+  /** Guided 12-week plan emails (L1, L2) only; null elsewhere. */
+  plan: PlanEmailData | null
+}
+
+/** This week of a learner's guided plan, day by day, for the plan emails (built by the guided-plan job). */
+export interface PlanEmailData {
+  week: number
+  weeks: number
+  /** This week's weekdays that have lessons: "Mon", the titles ("Date filters, Chapter quiz: Filtering") and minutes. */
+  days: Array<{ label: string; titles: string; minutes: number }>
+  /** Average minutes a weekday this week, e.g. 15. */
+  dailyMinutes: number
+  behind: boolean
+  /** Weekdays behind, e.g. 2 (0 when on track), and as words: "2 days", "1 week". */
+  daysBehind: number
+  daysBehindLabel: string
+  /** Already ahead of the class (the button says Keep going). */
+  ahead: boolean
+  nextTitle: string
+  nextMinutes: number
+  nextUrl: string
+  planUrl: string
 }
 
 /** Values an event already knows (a receipt's reference, the card on a renewal notice...). */
-export type EventData = Partial<Pick<MessageData, 'reference' | 'amount' | 'paidAt' | 'chargeDate' | 'cardLast4' | 'cardExpiry'>>
+export type EventData = Partial<Pick<MessageData, 'reference' | 'amount' | 'paidAt' | 'chargeDate' | 'cardLast4' | 'cardExpiry' | 'plan'>>
 
 const FRONTEND_URL = (process.env.FRONTEND_URL ?? 'https://skillsair.com').replace(/\/+$/, '')
 const site = (path: string) => `${FRONTEND_URL}${path}`
@@ -369,6 +395,9 @@ export async function buildMessageData(payload: Payload, person: LoadedPerson, s
     ? ((await payload.find({ collection: 'certificates', where: { and: [{ student: { equals: userId } }, { course: { equals: stage.courseId } }] }, limit: 1, depth: 0, overrideAccess: true })).docs[0] as unknown as { certificateCode?: string } | undefined)
     : undefined
   const certificateUrl = certificate?.certificateCode ? site(`/certificates/verify/${certificate.certificateCode}`) : ''
+  const hasFinalExam = stage.courseId
+    ? (await payload.count({ collection: 'quizzes', where: { and: [{ course: { equals: stage.courseId } }, { kind: { equals: 'final_exam' } }, { isPublished: { equals: true } }] }, overrideAccess: true })).totalDocs > 0
+    : false
   const completedOn = lagosDate(enrollment?.completedAt)
   const nextLockEnds = enrollment?.completedAt ? Date.parse(enrollment.completedAt) + nextProgrammeLockDays() * 86_400_000 : null
 
@@ -405,6 +434,8 @@ export async function buildMessageData(payload: Payload, person: LoadedPerson, s
     billingUrl: site('/dashboard/subscription'),
     updateCardUrl: site(`/billing/update-card${subscription ? `?subscription=${subscription.id}` : ''}`),
     certificateCheckoutUrl: slug ? site(`/checkout?certificate=${encodeURIComponent(slug)}`) : site('/dashboard/certificates'),
+    hasFinalExam,
+    examUrl: slug ? site(`/dashboard/courses/${encodeURIComponent(slug)}/exam`) : site('/dashboard/certificates'),
     laptopUrl: site('/dashboard/laptop-support'),
     windowOpen: window.open,
     closesOn: window.closesAt !== null ? formatLagosDate(new Date(window.closesAt).toISOString()) : '',
@@ -451,5 +482,6 @@ export async function buildMessageData(payload: Payload, person: LoadedPerson, s
     occurrence: Number(/#(\d+)$/.exec(stage.subjectId)?.[1] ?? 0),
     resumeCode,
     orderReference,
+    plan: extra.plan ?? null,
   }
 }
