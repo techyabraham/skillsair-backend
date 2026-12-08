@@ -10,6 +10,8 @@ import { disableAtPaystack } from './billing.js'
 import { findRenewableManualSubscription } from './subscription-guards.js'
 import { onLifecycleEvent } from './lifecycle/events.js'
 import { ensureBonusEnrollments } from './bonus-access.js'
+import { redeemForOrder } from './coupons.js'
+import { scheduleDeferredBilling } from './deferred-billing.js'
 
 /**
  * A learner whose renewal failed (or whose plan lapsed) restarts by paying again, which creates
@@ -76,7 +78,7 @@ async function fulfillLockedOrder(payload: Payload, orderId: number | string): P
   let paidSubscriptionId: number | undefined
   // A transfer/OPay payment for the next month of an existing month-by-month plan.
   let renewal: { subscriptionId: number; recovered: boolean } | undefined
-  const meta = (doc.metadata ?? {}) as { billing?: string; renewsSubscriptionId?: number | string }
+  const meta = (doc.metadata ?? {}) as { billing?: string; renewsSubscriptionId?: number | string; startsAt?: string; deferredCard?: boolean; redemptionId?: number | string }
 
   if (doc.type === 'course') {
     const courseId = relationId(doc.course)
@@ -116,9 +118,15 @@ async function fulfillLockedOrder(payload: Payload, orderId: number | string): P
       renewal = { subscriptionId: Number(renewing.id), recovered: currentEnd < paidAt }
     } else if (!existing.totalDocs) {
       const now = doc.paidAt ? new Date(doc.paidAt) : new Date()
+      // A learner who chose a later start pays now and the first month runs from that date. If they paid
+      // after the date they chose (a late bank transfer), they simply start now: they are never made to wait.
+      const chosenStart = meta.startsAt ? new Date(meta.startsAt) : null
+      const later = chosenStart !== null && Number.isFinite(chosenStart.getTime()) && chosenStart.getTime() > now.getTime() ? chosenStart : null
+      const periodStart = later ?? now
       const subscription = await payload.create({ collection: 'subscriptions', data: {
         user: userId, plan: planId, course: courseId, status: 'active', initialOrderReference: doc.reference,
-        currentPeriodStart: now.toISOString(), currentPeriodEnd: addDays(now, plan.interval === 'annually' ? 365 : 30).toISOString(),
+        ...(later ? { startsAt: later.toISOString() } : {}),
+        currentPeriodStart: periodStart.toISOString(), currentPeriodEnd: addDays(periodStart, plan.interval === 'annually' ? 365 : 30).toISOString(),
         // Joining on the Access Scholarship plan locks the ₦2,000-a-month rate (see price-lock.ts).
         priceLocked: plan.kind === 'scholarship',
         // Transfer/OPay: paid month by month (no Paystack subscription); card: Paystack renews it.
@@ -127,11 +135,20 @@ async function fulfillLockedOrder(payload: Payload, orderId: number | string): P
       subscriptionId = subscription.id
     }
     if (subscriptionId !== undefined) replacedSubscriptionIds = await replaceOlderSubscriptions(payload, userId, courseId, subscriptionId)
+    // The coupon place held at checkout becomes a paid use (safe to repeat).
+    if (!renewing && meta.redemptionId !== undefined) {
+      await redeemForOrder(payload, Number(doc.id), Number(meta.redemptionId)).catch((err: unknown) => logger.error({ err, orderId: doc.id }, 'coupon_redeem_failed'))
+    }
     paidSubscriptionId = subscriptionId === undefined ? undefined : Number(subscriptionId)
     const enrollments = await payload.find({ collection: 'enrollments', where: { and: [{ student: { equals: userId } }, { course: { equals: courseId } }] }, limit: 1, overrideAccess: true })
     const enrollment = enrollments.docs[0]
     if (!enrollment) await payload.create({ collection: 'enrollments', data: { student: userId, course: courseId, status: 'active', orderId: doc.reference, subscription: subscriptionId }, overrideAccess: true })
     else if (enrollment.subscription || enrollment.orderId === MANUAL_ENROLLMENT_REF) await payload.update({ collection: 'enrollments', id: enrollment.id, data: { subscription: subscriptionId, ...(enrollment.orderId === MANUAL_ENROLLMENT_REF ? { orderId: doc.reference } : {}) }, overrideAccess: true })
+    // Card + later start: set up Paystack's monthly billing to begin when the second month is due.
+    // A hiccup here never blocks the learner; the fulfilment job keeps retrying (see deferred-billing.ts).
+    if (meta.deferredCard && !renewing && subscriptionId !== undefined) {
+      await scheduleDeferredBilling(payload, Number(subscriptionId)).catch((err: unknown) => logger.error({ err, subscriptionId }, 'deferred_billing_first_attempt_failed'))
+    }
   } else if (doc.type === 'certificate') {
     const courseId = relationId(doc.course)
     if (courseId === undefined) throw new Error('Paid certificate order has no course')

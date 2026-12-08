@@ -45,6 +45,8 @@ export interface SnapshotSubscription {
   status: 'active' | 'past_due' | 'cancelled' | 'expired'
   lastFailedAt: number | null
   currentPeriodEnd: number | null
+  /** When the programme opens, if the learner chose a later start (ms). Null/missing = it opened when they paid. */
+  startsAt?: number | null
   /** card = Paystack renews it; manual = transfer/OPay, paid month by month. Missing = card. */
   billing?: 'card' | 'manual'
   failedAttempts: number

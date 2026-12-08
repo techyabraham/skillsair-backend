@@ -71,13 +71,24 @@ const talk = (index = 1) => quickReplyButton(index, QUICK_REPLY_PAYLOADS.talk)
 /** New templates (8–13) use one URL button "https://skillsair.com/{{1}}", so the suffix is a path. */
 const path = (url: string) => url.replace(/^https?:\/\/[^/]+\//, '')
 
+/**
+ * Some approved WhatsApp templates have "₦2,000 a month" written into their text, and approved text
+ * cannot be changed from here. They may only go to someone whose monthly price really is ₦2,000
+ * (the learners who joined before the year-end cohort). Anyone else (new leads at ₦3,000 or ₦2,500,
+ * learners on those plans) is not sent them; they get the email instead, which quotes their own
+ * price. To bring these back for everyone, re-submit them to Meta with the price as a variable.
+ */
+const LEGACY_PRICE = 2000
+const atLegacyPriceOnly = (build: WhatsAppTemplate['components']): WhatsAppTemplate['components'] =>
+  (data) => (data.price === LEGACY_PRICE && !data.vatApplies ? build(data) : null)
+
 export const LIFECYCLE_WHATSAPP: Record<string, WhatsAppTemplate> = {
   // Existing approved templates (1–7).
   skillsair_offer_reminder: {
-    components: (data) => (data.resumeCode && data.closesOn ? [bodyParams(data.firstName, data.programme, data.closesOn), urlButton(0, data.resumeCode), talk()] : null),
+    components: atLegacyPriceOnly((data) => (data.resumeCode && data.closesOn ? [bodyParams(data.firstName, data.programme, data.closesOn), urlButton(0, data.resumeCode), talk()] : null)),
   },
   skillsair_window_closing: {
-    components: (data) => (data.resumeCode && data.closesOn ? [bodyParams(data.firstName, data.closesOn, data.programme), urlButton(0, data.resumeCode), talk()] : null),
+    components: atLegacyPriceOnly((data) => (data.resumeCode && data.closesOn ? [bodyParams(data.firstName, data.closesOn, data.programme), urlButton(0, data.resumeCode), talk()] : null)),
   },
   skillsair_payment_help: {
     components: (data) => (data.orderReference && data.programmeSlug ? [bodyParams(data.firstName, data.programme, data.orderReference), urlButton(0, data.programmeSlug), talk()] : null),
@@ -95,16 +106,16 @@ export const LIFECYCLE_WHATSAPP: Record<string, WhatsAppTemplate> = {
   },
   // New templates (8–13), submitted to Meta with this release.
   skillsair_payment_failed: {
-    components: (data) => [bodyParams(data.firstName, data.programme, String(data.graceDays)), urlButton(0, path(data.updateCardUrl)), talk()],
+    components: atLegacyPriceOnly((data) => [bodyParams(data.firstName, data.programme, String(data.graceDays)), urlButton(0, path(data.updateCardUrl)), talk()]),
   },
   skillsair_access_paused: {
-    components: (data) => [bodyParams(data.firstName, data.programme, String(data.progressPercent)), urlButton(0, path(data.resumeCheckoutUrl)), talk()],
+    components: atLegacyPriceOnly((data) => [bodyParams(data.firstName, data.programme, String(data.progressPercent)), urlButton(0, path(data.resumeCheckoutUrl)), talk()]),
   },
   skillsair_learning_nudge: {
     components: (data) => (data.nextLessonTitle ? [bodyParams(data.firstName, data.programme, data.nextLessonTitle), urlButton(0, path(data.resumeUrl)), quickReplyButton(1, QUICK_REPLY_PAYLOADS.talk)] : null),
   },
   skillsair_resume_offer: {
-    components: (data) => [bodyParams(data.firstName, data.programme, String(data.progressPercent)), urlButton(0, path(data.resumeCheckoutUrl)), talk()],
+    components: atLegacyPriceOnly((data) => [bodyParams(data.firstName, data.programme, String(data.progressPercent)), urlButton(0, path(data.resumeCheckoutUrl)), talk()]),
   },
   skillsair_certificate_reminder: {
     components: (data) => [bodyParams(data.firstName, data.programme), urlButton(0, path(data.certificateCheckoutUrl))],
@@ -115,9 +126,9 @@ export const LIFECYCLE_WHATSAPP: Record<string, WhatsAppTemplate> = {
 }
 
 /** The applicant's offer for the stage's programme, priced for them (locked rate included). */
-export async function offerFor(payload: Payload, courseId: number | undefined, userId: number | undefined): Promise<Offer | null> {
+export async function offerFor(payload: Payload, courseId: number | undefined, userId: number | undefined, couponCode?: string): Promise<Offer | null> {
   if (!courseId) return null
   const course = (await payload.findByID({ collection: 'courses', id: courseId, depth: 1, overrideAccess: true }).catch(() => null)) as OfferCourseDoc | null
   if (!course || course.status !== 'published') return null
-  return buildOffer(payload, course, userId)
+  return buildOffer(payload, course, userId, couponCode ? { couponCode } : {})
 }

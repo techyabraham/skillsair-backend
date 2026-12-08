@@ -2,6 +2,7 @@ import type { Endpoint, PayloadRequest } from 'payload'
 import { asyncHandler, getParam, sendSuccess } from '../../middleware/validate.js'
 import { relationId, resolveLeadRequest } from '../../lib/leads.js'
 import { buildOffer, findPublishedCourseBySlug } from '../../lib/offers.js'
+import { couponRateLimiter } from '../../lib/rate-limiter.js'
 import { AppError } from '../../types/index.js'
 
 /** The personal offer is only revealed to a lead (lead token) or a logged-in user. */
@@ -14,7 +15,10 @@ async function handler(req: PayloadRequest): Promise<Response> {
   if (!course) throw new AppError('NOT_FOUND', 'Programme not found')
 
   const userId = user?.id ?? relationId(lead?.user)
-  const offer = await buildOffer(req.payload, course, userId ? Number(userId) : undefined)
+  // A coupon code arrives as ?coupon=CODE. Checking one is rate-limited so codes cannot be guessed in bulk.
+  const couponCode = new URL(req.url ?? 'http://x').searchParams.get('coupon') ?? undefined
+  if (couponCode) await couponRateLimiter.check(req, user?.id ?? lead?.id)
+  const offer = await buildOffer(req.payload, course, userId ? Number(userId) : undefined, { couponCode })
 
   // Leads who see the closed state join the waitlist for the next window.
   if (lead && !offer.windowOpen && !offer.priceLocked && !lead.waitlist) {

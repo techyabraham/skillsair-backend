@@ -59,14 +59,22 @@ export function billingFor(method: PaymentMethod): 'card' | 'manual' {
  */
 export const PAYSTACK_FEE = { percent: 0.015, flat: 100, flatFrom: 2500, cap: 2000 } as const
 
-/** The fee (whole naira, rounded up) to add to `price` so the merchant still receives `price`. */
+/**
+ * The fee to add to `price` so the merchant still receives `price`: the smallest whole-naira
+ * charge that leaves `price` after Paystack's fee, minus `price`. `price` may carry kobo (a
+ * VAT-inclusive amount such as ₦2,687.50). It is worked out in integer kobo, because dividing
+ * by 0.985 in floating point can land a hair above a whole number and cost the learner an
+ * extra naira. For whole-naira prices this gives exactly the amounts it always has.
+ */
 export function paystackFee(price: number): number {
   if (!(price > 0)) return 0
-  const gross = (flat: number) => Math.ceil((price + flat) / (1 - PAYSTACK_FEE.percent))
-  let total = gross(0)
+  const priceKobo = Math.round(price * 100)
+  const keepBasisPoints = Math.round((1 - PAYSTACK_FEE.percent) * 10_000)
+  const grossNaira = (flatNaira: number) => Math.ceil(((priceKobo + flatNaira * 100) * 100) / keepBasisPoints)
+  let totalNaira = grossNaira(0)
   // The ₦100 applies once the amount charged (not the price) reaches ₦2,500.
-  if (total >= PAYSTACK_FEE.flatFrom) total = gross(PAYSTACK_FEE.flat)
-  return Math.min(total - price, PAYSTACK_FEE.cap)
+  if (totalNaira >= PAYSTACK_FEE.flatFrom) totalNaira = grossNaira(PAYSTACK_FEE.flat)
+  return Math.min((totalNaira * 100 - priceKobo) / 100, PAYSTACK_FEE.cap)
 }
 
 /** What the learner pays for an enrolment priced at `price`. */
@@ -77,6 +85,8 @@ export function withPaystackFee(price: number): number {
 export interface AccessSubscription {
   status?: string | null
   billing?: string | null
+  /** A later start the learner chose: no access before it. */
+  startsAt?: string | number | null
   currentPeriodEnd?: string | number | null
   lastFailedAt?: string | number | null
 }
@@ -92,6 +102,11 @@ export function manualAccessEndsAt(currentPeriodEnd: string | number | null | un
   return end ? end + days * 86_400_000 : 0
 }
 
+/** True while a learner who chose a later start is waiting for it. */
+export function notStartedYet(subscription: Pick<AccessSubscription, 'startsAt'> | null | undefined, now = Date.now()): boolean {
+  return toMs(subscription?.startsAt) > now
+}
+
 /**
  * Whether a subscription gives access right now: paid up (active, or cancelled but running to
  * the end of its month), a failed card renewal inside its grace days, or a month-by-month plan
@@ -99,6 +114,7 @@ export function manualAccessEndsAt(currentPeriodEnd: string | number | null | un
  */
 export function subscriptionGivesAccess(subscription: AccessSubscription | null | undefined, now = Date.now()): boolean {
   if (!subscription) return false
+  if (notStartedYet(subscription, now)) return false
   const status = String(subscription.status)
   const end = toMs(subscription.currentPeriodEnd)
   if (['active', 'cancelled', 'past_due'].includes(status) && end > now) return true

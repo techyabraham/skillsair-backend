@@ -74,6 +74,8 @@ export function accountIdentity(email: string): string {
   return `email:${crypto.createHash('sha256').update(email.trim().toLowerCase()).digest('hex').slice(0, 24)}`
 }
 export const paymentRateLimiter = createPayloadRateLimiter('payment', 20, 60 * 60)
+/** Coupon code checks, so codes cannot be guessed in bulk. */
+export const couponRateLimiter = createPayloadRateLimiter('coupon', 30, 15 * 60)
 export const streamRateLimiter = createPayloadRateLimiter('stream', 100, 60 * 60)
 export const captionsRateLimiter = createPayloadRateLimiter('captions', 600, 60 * 60)
 // Quizzes: starts and submits are rare; autosave runs about every 5 seconds during an exam.

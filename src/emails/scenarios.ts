@@ -23,10 +23,21 @@ export const SCENARIOS: Scenario[] = [
   { id: 'no-exam', label: 'No exam', data: { hasFinalExam: false } },
   { id: 'needs-laptop', label: 'Needs a laptop', data: { phoneFriendly: false } },
   { id: 'with-quote', label: 'With learner quote', data: { proof: { text: 'Sample quote.', attribution: 'Ada, Data Analysis graduate' } } },
+  // Year-end cohort: new learners pay ₦3,000 a month plus 7.5% VAT and the Paystack fee (₦3,376 in all).
+  { id: 'vat-plan', label: 'Year-end cohort rate (₦3,000 plus VAT)', data: { price: 3000, vatApplies: true, monthlyTotal: 3376 } },
+  {
+    id: 'coupon',
+    label: 'Year-end coupon available',
+    data: { price: 3000, vatApplies: true, monthlyTotal: 3376, coupon: { code: 'YEAREND100', price: 2500, places: 100, endsOn: '31 December' } },
+  },
+  { id: 'later-start', label: 'Chose a later start', data: { price: 3000, vatApplies: true, monthlyTotal: 3376, startsOn: 'Friday 1 January 2027' } },
 ]
 
-/** The honesty-test variants (the first eight scenarios). */
-export const HONESTY_VARIANTS: Array<Partial<MessageData>> = SCENARIOS.slice(0, 8).map((scenario) => scenario.data)
+/** The honesty-test variants: the first eight scenarios plus the year-end cohort ones. */
+export const HONESTY_VARIANTS: Array<Partial<MessageData>> = [
+  ...SCENARIOS.slice(0, 8),
+  ...SCENARIOS.filter((scenario) => ['vat-plan', 'coupon', 'later-start'].includes(scenario.id)),
+].map((scenario) => scenario.data)
 
 export const SAMPLE_FOOTER_LINKS = {
   preferencesUrl: 'https://skillsair.com/email-preferences?token=t',

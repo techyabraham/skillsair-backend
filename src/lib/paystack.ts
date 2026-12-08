@@ -242,6 +242,19 @@ export async function updatePlanAmount(code: string, amountNgn: number): Promise
   })
 }
 
+/**
+ * Starts a subscription on a saved card, first charging on `startDate` (which must be in the
+ * future). Used when a learner pays now for a later start: the first month is paid already, so
+ * Paystack's monthly charges begin when the second month is due.
+ */
+export async function createSubscription(input: { customer: string; plan: string; authorization: string; startDate: string }): Promise<{ subscription_code: string; email_token: string; next_payment_date: string | null }> {
+  const response = await paystackRequest<{ data: { subscription_code: string; email_token: string; next_payment_date?: string | null } }>('/subscription', {
+    method: 'POST',
+    body: JSON.stringify({ customer: input.customer, plan: input.plan, authorization: input.authorization, start_date: input.startDate }),
+  })
+  return { subscription_code: response.data.subscription_code, email_token: response.data.email_token, next_payment_date: response.data.next_payment_date ?? null }
+}
+
 export async function disableSubscription(subscriptionCode: string, emailToken: string): Promise<void> {
   await paystackRequest<{ status: boolean; message: string }>('/subscription/disable', {
     method: 'POST',

@@ -27,6 +27,13 @@ export function windowCycle(at: number | null): number {
   return at === null ? 0 : lagosDayNumber(at)
 }
 
+/** When the programme opens for this learner: the latest start date they chose, or 0 if they started when they paid. */
+function programmeOpensAt(snapshot: PersonSnapshot, courseId: number): number {
+  return snapshot.subscriptions
+    .filter((subscription) => subscription.courseId === courseId && (subscription.status === 'active' || subscription.status === 'cancelled'))
+    .reduce((latest, subscription) => Math.max(latest, subscription.startsAt ?? 0), 0)
+}
+
 function hasCurrentAccess(snapshot: PersonSnapshot, courseId: number, now: number, graceDays: number): boolean {
   return snapshot.subscriptions.some((subscription) => {
     if (subscription.courseId !== courseId) return false
@@ -82,10 +89,15 @@ export function computeStages(snapshot: PersonSnapshot, window: WindowState, now
     // Learning nudges and win-back emails are for monthly-plan learners only (not imported one-off access).
     if (!enrollment.subscriptionBased) continue
 
+    // Paid now for a later start: no learning nudges (and no win-back) until the programme opens.
+    const opensAt = programmeOpensAt(snapshot, enrollment.courseId)
+    if (opensAt > now) continue
+
     if (hasCurrentAccess(snapshot, enrollment.courseId, now, graceDays)) {
-      // I: learning. The clock restarts whenever they complete a lesson.
-      const neverStarted = snapshot.lastLearningAt === null || snapshot.lastLearningAt < enrollment.enrolledAt
-      const anchor = neverStarted ? enrollment.enrolledAt : (snapshot.lastLearningAt as number)
+      // I: learning. The clock restarts whenever they complete a lesson. For a later start, it begins on opening day.
+      const began = Math.max(enrollment.enrolledAt, opensAt)
+      const neverStarted = snapshot.lastLearningAt === null || snapshot.lastLearningAt < began
+      const anchor = neverStarted ? began : (snapshot.lastLearningAt as number)
       stages.push({ track: 'I', subjectId: `enr:${enrollment.id}`, enteredAt: anchor, cycle: lagosDayNumber(anchor), courseId: enrollment.courseId, neverStarted })
       continue
     }

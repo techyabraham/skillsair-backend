@@ -7,7 +7,7 @@ import { stepById } from './sequences.js'
 import { idempotencyKey, type PlannedStep } from './plan.js'
 import { lagosDayNumber } from './timing.js'
 import { attributeConversion } from './attribution.js'
-import { withPaystackFee } from '../billing.js'
+import { planCharge } from '../scholarship-tiers.js'
 import type { Stage } from './types.js'
 
 /**
@@ -64,11 +64,14 @@ interface SubscriptionRow {
   failedAttempts?: number | null
 }
 
-async function subscriptionOwner(payload: Payload, subscriptionId: number): Promise<{ userId: number; courseId: number; failedAttempts: number; planPrice: number | null } | null> {
-  const subscription = (await payload.findByID({ collection: 'subscriptions', id: subscriptionId, depth: 1, overrideAccess: true }).catch(() => null)) as (SubscriptionRow & { plan?: { price?: number } | number }) | null
+async function subscriptionOwner(payload: Payload, subscriptionId: number): Promise<{ userId: number; courseId: number; failedAttempts: number; planPrice: number | null; planTotal: number | null } | null> {
+  const subscription = (await payload.findByID({ collection: 'subscriptions', id: subscriptionId, depth: 1, overrideAccess: true }).catch(() => null)) as (SubscriptionRow & { plan?: { price?: number; kind?: string | null; scholarshipTier?: string | null } | number }) | null
   if (!subscription) return null
-  const planPrice = typeof subscription.plan === 'object' && subscription.plan ? Number(subscription.plan.price ?? 0) || null : null
-  return { userId: Number(relationId(subscription.user)), courseId: Number(relationId(subscription.course)), failedAttempts: Number(subscription.failedAttempts ?? 0), planPrice }
+  const plan = typeof subscription.plan === 'object' && subscription.plan ? subscription.plan : null
+  const planPrice = plan ? Number(plan.price ?? 0) || null : null
+  // What the learner is actually charged each month on this plan: price (+ VAT where it applies) + Paystack fee.
+  const planTotal = plan && planPrice ? planCharge({ price: planPrice, kind: plan.kind, scholarshipTier: plan.scholarshipTier }).total : null
+  return { userId: Number(relationId(subscription.user)), courseId: Number(relationId(subscription.course)), failedAttempts: Number(subscription.failedAttempts ?? 0), planPrice, planTotal }
 }
 
 const lagosDay = (at: number | string) =>
@@ -136,7 +139,10 @@ async function sendForEvent(payload: Payload, event: LifecycleEvent): Promise<vo
       if (!person) return
       const t1 = stage(`order:${event.orderId}`, 0, event.courseId)
       await sendEventStep(payload, person, 'T1', t1, undefined, await orderReceipt(payload, event.orderId))
-      await sendEventStep(payload, person, 'T1', t1, { channel: 'whatsapp', template: 'skillsair_welcome' })
+      // The WhatsApp welcome tells people to start now, so it is not sent until a later start has opened.
+      const subscription = event.subscriptionId ? ((await payload.findByID({ collection: 'subscriptions', id: event.subscriptionId, depth: 0, overrideAccess: true }).catch(() => null)) as { startsAt?: string | null } | null) : null
+      const opensLater = Boolean(subscription?.startsAt && Date.parse(subscription.startsAt) > now)
+      if (!opensLater) await sendEventStep(payload, person, 'T1', t1, { channel: 'whatsapp', template: 'skillsair_welcome' })
       return
     }
     case 'resubscribed': {
@@ -158,7 +164,7 @@ async function sendForEvent(payload: Payload, event: LifecycleEvent): Promise<vo
       const person = await forUser(owner.userId)
       if (!person) return
       const subject = `sub:${event.subscriptionId}`
-      const amount = owner.planPrice ?? undefined
+      const amount = owner.planTotal ?? undefined
       if (event.type === 'renewal_success' && event.recovered) await attributeConversion(payload, owner.userId, 'recovered')
       if (event.type === 'renewal_success') {
         await sendEventStep(payload, person, event.recovered ? 'T7' : 'T2', stage(subject, day, owner.courseId), undefined, { amount: event.amount ?? amount, paidAt: lagosDay(now), ...(event.reference ? { reference: event.reference } : {}) })
@@ -190,8 +196,8 @@ async function sendForEvent(payload: Payload, event: LifecycleEvent): Promise<vo
       // The reminder job runs hourly; sending (or a dry-run record) happens once per paid month.
       const already = await payload.count({ collection: 'messages', where: { idempotencyKey: { equals: idempotencyKey('T', stepId, dueStage.subjectId, dueStage.cycle) } }, overrideAccess: true })
       if (already.totalDocs) return
-      // What they'll pay: the monthly price plus the Paystack fee.
-      await sendEventStep(payload, person, stepId, dueStage, undefined, { amount: owner.planPrice ? withPaystackFee(owner.planPrice) : undefined })
+      // What they'll pay: the monthly price, VAT where it applies, and the Paystack fee.
+      await sendEventStep(payload, person, stepId, dueStage, undefined, { amount: owner.planTotal ?? undefined })
       return
     }
     case 'access_ended': {

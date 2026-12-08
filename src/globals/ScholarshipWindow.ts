@@ -50,6 +50,25 @@ export const ScholarshipWindow: GlobalConfig = {
       ],
     },
     {
+      name: 'startOptions',
+      type: 'array',
+      label: 'Start dates learners can choose',
+      admin: {
+        description:
+          'Learners can always start Immediately. Add the dates they can choose instead. Leave this empty to offer the next January, February and March (the 1st of each). Dates in the past are never offered.',
+      },
+      fields: [
+        {
+          type: 'row',
+          fields: [
+            { name: 'startsAt', type: 'date', required: true, admin: { date: { pickerAppearance: 'dayAndTime' }, description: 'When the programme opens (Lagos time).' } },
+            { name: 'label', type: 'text', admin: { description: 'Optional, e.g. “February cohort”. Defaults to the month and year.' } },
+            { name: 'enabled', type: 'checkbox', defaultValue: true },
+          ],
+        },
+      ],
+    },
+    {
       type: 'row',
       fields: [
         { name: 'laptopApplicationsOpen', type: 'checkbox', defaultValue: false, label: 'Laptop applications are open', admin: { description: 'Shown in the certificate email (T9).' } },

@@ -43,6 +43,8 @@ import { ReferralAttributions } from './src/collections/ambassadors/ReferralAttr
 import { AmbassadorLedger } from './src/collections/ambassadors/AmbassadorLedger.js'
 import { AmbassadorPayouts } from './src/collections/ambassadors/AmbassadorPayouts.js'
 import { AmbassadorAuditLog } from './src/collections/ambassadors/AmbassadorAuditLog.js'
+import { ScholarshipCoupons } from './src/collections/ScholarshipCoupons.js'
+import { CouponRedemptions } from './src/collections/CouponRedemptions.js'
 import { ScholarshipWindow } from './src/globals/ScholarshipWindow.js'
 import { AmbassadorSettings } from './src/globals/AmbassadorSettings.js'
 import { EmailContent } from './src/globals/EmailContent.js'
@@ -282,6 +284,8 @@ export default buildConfig(mountPrefixedEndpoints({
     AmbassadorLedger,
     AmbassadorPayouts,
     AmbassadorAuditLog,
+    ScholarshipCoupons,
+    CouponRedemptions,
   ],
   globals: [ScholarshipWindow, EmailContent, AmbassadorSettings],
   endpoints: [

@@ -44,6 +44,11 @@ export const Subscriptions: CollectionConfig = {
     { name: 'paystackEmailToken', type: 'text' },
     { name: 'initialOrderReference', type: 'text', unique: true },
     { name: 'lastInvoiceCode', type: 'text' },
+    {
+      name: 'startsAt',
+      type: 'date',
+      admin: { description: 'When the programme opens, if the learner chose a later start. Access, learning reminders and the first month all begin on this date. Empty means it started when they paid.' },
+    },
     { name: 'currentPeriodStart', type: 'date' },
     { name: 'currentPeriodEnd', type: 'date', admin: { components: { Cell: '/src/admin/cells/cells#RenewalCell' } } },
     { name: 'cancelledAt', type: 'date' },
@@ -53,7 +58,7 @@ export const Subscriptions: CollectionConfig = {
       name: 'priceLocked',
       type: 'checkbox',
       defaultValue: false,
-      admin: { description: 'On the ₦2,000-a-month Access Scholarship plan: the learner keeps that rate for this programme.' },
+      admin: { description: 'Joined on an Access Scholarship plan: the learner keeps that plan’s rate (₦2,000, ₦3,000 or the ₦2,500 coupon rate) for this programme. See Plan → Scholarship tier.' },
     },
     {
       name: 'billing',

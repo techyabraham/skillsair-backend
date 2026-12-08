@@ -208,6 +208,8 @@ ${STOP_EMAIL_PREFS_LINE}${preferencesUrl({ type: 'lead', id: lead.id })}`
         programme: offer?.programme,
         windowOpen: offer?.windowOpen,
         price: offer?.price,
+        vatApplies: Boolean(offer?.monthlyCharge && offer.monthlyCharge.vat > 0),
+        monthlyTotal: offer?.monthlyCharge?.total,
         standardPrice: offer?.standardPrice,
         closesOn: formatLagosDate(offer?.closesAt),
         requirements: offer?.requirements,

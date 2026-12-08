@@ -55,19 +55,34 @@ export const T1 = lifecycleEmail({
       vars: LOCK_VAR,
     },
     paidOnce: { label: 'What they paid (no locked rate)', default: "You've paid {{amount}} for {{programme}}. The certificate is optional, paid separately when you finish.", required: ['amount'] },
+    vatLine: { label: 'VAT breakdown (plans with VAT)', default: 'Each month is {{monthlyPlain}} plus 7.5% VAT and the Paystack fee, {{monthlyTotal}} in all.', required: ['monthlyTotal'] },
     questions: { label: 'Questions line', default: 'Questions? Reply here or WhatsApp me, Monday to Saturday, 9am–6pm.' },
     ctaLabel: { label: 'Button', kind: 'button', default: 'Start lesson 1' },
+    // Used when they chose a later start: the seat is confirmed now and the programme opens on {{startsOn}}.
+    preheaderLater: { label: 'Preview text (later start)', kind: 'preheader', default: 'Your {{programme}} seat is confirmed. It opens on {{startsOn}}.', required: ['startsOn'] },
+    introLater: {
+      label: 'Opening line (later start)',
+      default: "Welcome to SkillsAir. Your seat in {{programme}} is confirmed, and your programme opens on {{startsOn}}. Your first month is already paid. Your access begins that day, and we'll remind you. Want to begin sooner? You can start earlier any time from your dashboard.",
+      required: ['startsOn'],
+    },
+    untilThen: { label: 'Before the list (later start)', default: 'Until then:' },
+    laterList: {
+      label: 'Until then (one per line, later start)',
+      kind: 'list',
+      default: ['Block out about 8 hours a week from your start date. Put it in your calendar.', "Open your free CV & LinkedIn course. It's in your dashboard."].join('\n'),
+    },
+    ctaLabelLater: { label: 'Button (later start)', kind: 'button', default: 'Go to my dashboard' },
   },
   subject: (_d, c) => c.subject(),
-  preheader: (_d, c) => c.preheader(),
+  preheader: (d, c) => (d.startsOn ? c.preheaderLater() : c.preheader()),
   body: (d, c) => {
     const lockLine = LOCK_LINE(d)
     return {
       blocks: blocks([
         greeting(d),
-        c.intro(),
-        c.firstThings(),
-        { ordered: true, list: lines(c.firstList()) },
+        d.startsOn ? c.introLater() : c.intro(),
+        d.startsOn ? c.untilThen() : c.firstThings(),
+        { ordered: true, list: lines(d.startsOn ? c.laterList() : c.firstList()) },
         d.priceLocked && d.manualBilling
           ? c.planManual({ lockLine })
           : d.priceLocked
@@ -75,11 +90,12 @@ export const T1 = lifecycleEmail({
               ? c.planCard({ lockLine })
               : c.planCardNoDay({ lockLine })
             : c.paidOnce(),
+        d.vatApplies && d.monthlyTotal ? c.vatLine() : '',
         receiptHeading(d),
         receipt(d),
         c.questions(),
       ]),
-      button: { label: c.ctaLabel(), url: d.firstLessonUrl },
+      button: d.startsOn ? { label: c.ctaLabelLater(), url: d.dashboardUrl } : { label: c.ctaLabel(), url: d.firstLessonUrl },
     }
   },
 })
@@ -366,19 +382,19 @@ export const D1 = lifecycleEmail({
   track: 'D',
   stepId: 'D1',
   copy: {
-    subject: { label: 'Subject', kind: 'subject', default: "Your {{price}} payment didn't go through", required: ['price'] },
-    preheader: { label: 'Preview text', kind: 'preheader', default: "Pay this month's {{price}} to keep learning {{programme}}." },
-    tried: { label: 'Opening line', default: "We tried to renew your {{programme}} plan today, but the payment of {{price}} didn't go through.", required: ['price'] },
+    subject: { label: 'Subject', kind: 'subject', default: "Your {{amount}} payment didn't go through", required: ['amount'] },
+    preheader: { label: 'Preview text', kind: 'preheader', default: "Pay this month's {{amount}} to keep learning {{programme}}." },
+    tried: { label: 'Opening line', default: "We tried to renew your {{programme}} plan today, but the payment of {{amount}} didn't go through.", required: ['amount'] },
     usually: {
       label: 'Why it usually happens',
       default: "This is usually a low balance or a card that's not enabled for online payments. You keep access for the next {{graceDays}} days while you sort it out.",
     },
     retry: {
       label: 'How to pay',
-      default: "Paystack won't try the card again this month, so tap below to pay this month's {{price}} with the same card (once it has money in it) or a different one.",
+      default: "Paystack won't try the card again this month, so tap below to pay this month's {{amount}} with the same card (once it has money in it) or a different one.",
     },
     rateStays: { label: 'Rate (joined on the scholarship)', default: 'Your rate stays at {{monthly}}.' },
-    ctaLabel: { label: 'Button', kind: 'button', default: 'Pay {{price}} and keep learning' },
+    ctaLabel: { label: 'Button', kind: 'button', default: 'Pay {{amount}} and keep learning' },
     ps: { label: 'P.S.', kind: 'ps', default: "Debited but it still says failed? Reply with the date and amount and we'll resolve it within 24 hours." },
   },
   subject: (_d, c) => c.subject(),
@@ -399,11 +415,11 @@ export const D2 = lifecycleEmail({
     subject: { label: 'Subject', kind: 'subject', default: "This month's payment is still due" },
     preheader: { label: 'Preview text (pause date known)', kind: 'preheader', default: 'Your access to {{programme}} pauses on {{graceEnds}}.' },
     preheaderNoDate: { label: 'Preview text (pause date unknown)', kind: 'preheader', default: 'Keep your access to {{programme}}.' },
-    notThrough: { label: 'Opening line', default: "Your {{price}} renewal for {{programme}} still hasn't gone through.", required: ['price'] },
+    notThrough: { label: 'Opening line', default: "Your {{amount}} renewal for {{programme}} still hasn't gone through.", required: ['amount'] },
     pauses: { label: 'When access pauses', default: 'Your access pauses on {{graceEnds}}.' },
     payNow: { label: 'Pay now', default: "Pay now and you won't lose a day." },
     rateStays: { label: 'Rate (joined on the scholarship)', default: 'Your rate stays at {{monthly}}.' },
-    ctaLabel: { label: 'Button', kind: 'button', default: 'Pay {{price}} and keep learning' },
+    ctaLabel: { label: 'Button', kind: 'button', default: 'Pay {{amount}} and keep learning' },
   },
   subject: (_d, c) => c.subject(),
   preheader: (d, c) => (d.graceEnds ? c.preheader() : c.preheaderNoDate()),
@@ -429,7 +445,7 @@ export const D3 = lifecycleEmail({
       label: 'Last reminder (joined on the scholarship)',
       default: "This is the last reminder: your access to {{programme}} pauses tonight because the renewal didn't go through. Your progress ({{progressPercent}}%) is saved either way, and you can restart anytime at {{monthly}}.",
     },
-    ctaLabel: { label: 'Button', kind: 'button', default: 'Pay {{price}} and keep learning' },
+    ctaLabel: { label: 'Button', kind: 'button', default: 'Pay {{amount}} and keep learning' },
   },
   subject: (_d, c) => c.subject(),
   preheader: (_d, c) => c.preheader(),

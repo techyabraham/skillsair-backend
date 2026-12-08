@@ -27,6 +27,13 @@ export interface PaystackVerifyCustomer {
   customer_code: string
 }
 
+export interface PaystackAuthorization {
+  authorization_code: string
+  channel?: string
+  reusable?: boolean
+  last4?: string
+}
+
 export interface PaystackVerifyData {
   id: number
   domain: string
@@ -38,6 +45,8 @@ export interface PaystackVerifyData {
   created_at: string
   channel: string
   customer: PaystackVerifyCustomer
+  /** Present on card payments; `reusable` says whether the card can be charged again later. */
+  authorization?: PaystackAuthorization
   metadata: Record<string, unknown> | null
 }
 

@@ -1,5 +1,5 @@
 import { lines } from '../define.js'
-import { blocks, designed, greeting, lifecycleEmail, monthly, proofSlot, standardFee } from './shared.js'
+import { blocks, designed, greeting, lifecycleEmail, monthly, proofSlot, standardFee, withCoupon } from './shared.js'
 
 /** Track A: before the first payment, while a scholarship window is open (Soap Opera Sequence). */
 
@@ -333,7 +333,17 @@ export const W1 = lifecycleEmail({
     intro: { label: 'Opening line', default: 'You asked me to tell you first, so here it is: the Access Scholarship is open again.' },
     offer: {
       label: 'The offer',
-      default: 'Start {{programme}} for {{monthly}} instead of {{standardPrice}}. Join before {{closesOn}} and the rate stays locked until you finish. The certificate is optional, paid separately when you finish.',
+      default: 'Start {{programme}} for {{monthlyPlain}}{{vatSuffix}} instead of {{standardPrice}}. Join before {{closesOn}} and the rate stays locked until you finish. The certificate is optional, paid separately when you finish.',
+    },
+    startLine: {
+      label: 'Start dates (shown when they can choose)',
+      default: 'You can start straight away, or choose {{startMonths}} as your start date. You pay when you enrol, and your programme opens on the date you pick. You can also start earlier any time from your dashboard.',
+      required: ['startMonths'],
+    },
+    couponLine: {
+      label: 'Year-end coupon (shown only while a coupon applies to them)',
+      default: 'Year-end coupon: use the code **{{couponCode}}** for {{couponPrice}} a month (plus VAT and the Paystack fee). It is for the first {{couponPlaces}} learners to use it and ends {{couponEndsOn}}, so it may run out before then.',
+      required: ['couponCode'],
     },
     ready: { label: 'Closing line', default: 'Your personal offer is ready.' },
     ctaLabel: { label: 'Button', kind: 'button', default: 'See my offer' },
@@ -342,8 +352,8 @@ export const W1 = lifecycleEmail({
   subject: (_d, c) => c.subject(),
   preheader: (_d, c) => c.preheader(),
   body: (d, c) => ({
-    blocks: blocks([greeting(d), c.intro(), c.offer(), c.ready()]),
-    button: { label: c.ctaLabel(), url: d.offerUrl },
+    blocks: blocks([greeting(d), c.intro(), c.offer(), d.startMonths ? c.startLine() : '', d.coupon ? c.couponLine() : '', c.ready()]),
+    button: { label: c.ctaLabel(), url: withCoupon(d.offerUrl, d.coupon?.code) },
     ps: c.ps(),
   }),
 })

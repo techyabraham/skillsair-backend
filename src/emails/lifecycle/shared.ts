@@ -2,7 +2,7 @@ import type { MessageData } from '../../lib/lifecycle/context.js'
 import { defineEmail, makeResolver, type CopyResolver, type EmailDefinition, type EmailTemplate } from '../define.js'
 import type { Block } from '../layout.js'
 import type { CopySlot } from '../copy.js'
-import { LIFECYCLE_VAR_DOCS, certificate, lifecycleVars, monthly, naira, standardFee } from '../copy-vars.js'
+import { LIFECYCLE_VAR_DOCS, certificate, lifecycleVars, monthly, monthlyPlain, naira, standardFee, withCoupon } from '../copy-vars.js'
 import { SHARED_ID } from '../override-store.js'
 
 /**
@@ -13,7 +13,7 @@ import { SHARED_ID } from '../override-store.js'
  */
 export type LifecycleTemplate = EmailTemplate<MessageData>
 
-export { naira, monthly, certificate, standardFee }
+export { naira, monthly, monthlyPlain, withCoupon, certificate, standardFee }
 
 /**
  * Shared phrases ("Shared phrases" in Studio, template id `_shared`): edited once, used by every
@@ -96,6 +96,11 @@ export const SAMPLE: MessageData = {
   closesDay: 'Saturday 31 October',
   closesAt: '2026-10-31T22:59:00.000Z',
   priceLocked: true,
+  vatApplies: false,
+  monthlyTotal: 2031,
+  startsOn: '',
+  startMonths: 'January 2027, February 2027 or March 2027',
+  coupon: null,
   price: 2000,
   standardPrice: 100000,
   standardMonthlyPrice: 40000,

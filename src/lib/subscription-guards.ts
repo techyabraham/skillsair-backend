@@ -1,18 +1,51 @@
 import type { Payload } from 'payload'
 import { AppError } from '../types/index.js'
-import { assertPlanPurchasable, getScholarshipWindow, windowIsOpen } from './pricing.js'
+import { getScholarshipWindow, windowIsOpen } from './pricing.js'
 import { getPriceLock } from './price-lock.js'
+import { planTier, type PlanTier, type ScholarshipTier } from './scholarship-tiers.js'
 import { manualAccessEndsAt } from './billing.js'
 import { relationId } from './leads.js'
 
-/** A scholarship plan needs an open window or the learner's price lock for that programme. */
-export async function assertCanStartPlan(payload: Payload, plan: { kind?: string | null; course?: unknown }, userId: number): Promise<void> {
-  if (plan.kind !== 'scholarship') return
-  const open = windowIsOpen(await getScholarshipWindow(payload))
-  if (open) return
+/**
+ * Who may start which plan (the server decides; the browser only names a plan):
+ *
+ * - A learner with a locked rate (see price-lock.ts) can start only the plan of the tier they
+ *   joined on: ₦2,000 legacy learners get the ₦2,000 plan, and never anything else.
+ * - Everyone else needs an open scholarship window. They get the ₦3,000 `current` plan, or the
+ *   ₦2,500 `coupon` plan with a valid coupon (the caller reserves the coupon place).
+ * - The `legacy` plan is never sold to a learner without that lock, window open or not.
+ * - Standard plans have no restriction here.
+ */
+export type PlanAccess = { allowed: true; viaLock: boolean; tier: PlanTier } | { allowed: false; message: string }
+
+export const WINDOW_CLOSED_MESSAGE = 'The Access Scholarship window has closed. The standard fee applies until the next window opens.'
+
+export function decidePlanAccess(input: { tier: PlanTier; windowOpen: boolean; lock: { locked: boolean; tier: ScholarshipTier | null } }): PlanAccess {
+  const { tier, windowOpen, lock } = input
+  if (tier === 'standard') return { allowed: true, viaLock: false, tier }
+  if (lock.locked) {
+    if (lock.tier === tier) return { allowed: true, viaLock: true, tier }
+    return { allowed: false, message: 'You have a locked rate for this programme. Use the plan shown on your offer.' }
+  }
+  if (tier === 'legacy') return { allowed: false, message: 'That plan is no longer available. Your offer shows the current price.' }
+  if (!windowOpen) return { allowed: false, message: WINDOW_CLOSED_MESSAGE }
+  return { allowed: true, viaLock: false, tier }
+}
+
+export async function planAccess(payload: Payload, plan: { kind?: string | null; scholarshipTier?: string | null; course?: unknown }, userId: number, now = Date.now()): Promise<PlanAccess> {
+  const tier = planTier(plan)
+  if (tier === 'standard') return { allowed: true, viaLock: false, tier }
+  const windowOpen = windowIsOpen(await getScholarshipWindow(payload), now)
   const courseId = Number(relationId(plan.course))
-  const lock = courseId ? await getPriceLock(payload, userId, courseId) : { locked: false }
-  assertPlanPurchasable(plan, open, { priceLocked: lock.locked })
+  const lock = courseId ? await getPriceLock(payload, userId, courseId, now) : { locked: false, tier: null }
+  return decidePlanAccess({ tier, windowOpen, lock })
+}
+
+/** Throws unless this learner may start this plan. */
+export async function assertCanStartPlan(payload: Payload, plan: { kind?: string | null; scholarshipTier?: string | null; course?: unknown }, userId: number): Promise<PlanAccess & { allowed: true }> {
+  const access = await planAccess(payload, plan, userId)
+  if (!access.allowed) throw new AppError('VALIDATION_ERROR', access.message)
+  return access
 }
 
 export interface ManualSubscription {

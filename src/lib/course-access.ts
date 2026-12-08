@@ -1,6 +1,6 @@
 import type { Payload } from 'payload'
 import { AppError } from '../types/index.js'
-import { subscriptionGivesAccess, type AccessSubscription } from './billing.js'
+import { notStartedYet, subscriptionGivesAccess, type AccessSubscription } from './billing.js'
 
 /**
  * orderId on an enrolment an admin gave from Studio (manual-enrolment.ts). Unlike a paid one-off
@@ -52,6 +52,10 @@ export async function bonusEligible(payload: Payload, studentId: number | string
     if (Number.isFinite(start) && Number.isFinite(end) && end > start) paidDays += (end - start) / 86_400_000
   }
   if (paidDays >= BONUS_PAID_DAYS) return true
+  // Paid and not yet expired counts, including a programme the learner chose to start later: the
+  // bonus courses come with the programme they have paid for, so they are there from the day they pay.
+  const now = Date.now()
+  if ((subscriptions.docs as unknown as Array<{ status?: string; currentPeriodEnd?: string | null }>).some((subscription) => subscription.status === 'active' && subscription.currentPeriodEnd && Date.parse(subscription.currentPeriodEnd) > now)) return true
   // Otherwise: any programme (not itself a bonus course) the learner can open right now.
   const enrollments = await payload.find({ collection: 'enrollments', where: { and: [{ student: { equals: studentId } }, { status: { not_equals: 'refunded' } }] }, limit: 100, depth: 1, overrideAccess: true })
   for (const enrollment of enrollments.docs as unknown as Array<{ course?: { id: number; isBonus?: boolean | null } | number | null }>) {
@@ -90,6 +94,10 @@ export async function requireCourseAccess(payload: Payload, studentId: number | 
   const subscriptionId = relationId(enrollments.docs[0]?.subscription)
   if (subscriptionId !== undefined) {
     const subscription = await payload.findByID({ collection: 'subscriptions', id: subscriptionId, depth: 0, overrideAccess: true }).catch(() => null)
+    if (notStartedYet(subscription as AccessSubscription | null)) {
+      const opens = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Africa/Lagos' }).format(new Date(String((subscription as { startsAt?: string } | null)?.startsAt)))
+      throw new AppError('INSUFFICIENT_PERMISSION', `Your programme opens on ${opens}. You are all set; your access begins that day.`)
+    }
     // Paid-up (active, or cancelled but running to the end of its month), a failed card renewal still in
     // its grace days, or a month-by-month (transfer/OPay) plan inside its month plus grace days.
     if (!subscriptionGivesAccess(subscription as AccessSubscription | null)) {

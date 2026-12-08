@@ -1,5 +1,6 @@
 import type { Payload } from 'payload'
 import { logger } from './logger.js'
+import { CURRENT_SCHOLARSHIP_PRICE } from './scholarship-tiers.js'
 import { claimIdempotencyKey } from './redis.js'
 import {
   appendLog,
@@ -160,10 +161,22 @@ export async function currentWindowContext(payload: Payload): Promise<WindowCont
   }
 }
 
+/**
+ * The approved `skillsair_window_open` WhatsApp text says "₦2,000 a month", and approved text cannot
+ * be changed from here. Until it is re-submitted to Meta with the price as a variable (then set this
+ * to the new price), it must not go to new leads, who now pay a different price. They still get the
+ * window-open email, which quotes the right price.
+ */
+const WINDOW_OPEN_TEMPLATE_PRICE: number = 2000
+
 /** Waitlist leads with consent hear when a new window opens (counts toward the cap). */
 export async function notifyWaitlist(payload: Payload): Promise<number> {
   const window = await currentWindowContext(payload)
   if (!window.open) return 0
+  if (WINDOW_OPEN_TEMPLATE_PRICE !== CURRENT_SCHOLARSHIP_PRICE) {
+    logger.warn({ templatePrice: WINDOW_OPEN_TEMPLATE_PRICE, currentPrice: CURRENT_SCHOLARSHIP_PRICE }, 'whatsapp_window_open_skipped_template_price_is_stale')
+    return 0
+  }
   if (!(await claimIdempotencyKey(`window-open:${window.key}`, 180 * 24 * 60 * 60))) return 0
   let sent = 0
   let page = 1

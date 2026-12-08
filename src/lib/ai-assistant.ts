@@ -23,6 +23,10 @@ export interface AssistantContext {
   programme?: string
   windowOpen?: boolean
   price?: number
+  /** The monthly price carries 7.5% VAT (every plan except the ₦2,000 rate learners joined on before the year-end cohort). */
+  vatApplies?: boolean
+  /** What the monthly plan charges in all: price + VAT + Paystack fee. */
+  monthlyTotal?: number
   standardPrice?: number
   closesOn?: string
   requirements?: string[]
@@ -35,7 +39,10 @@ function contextBlock(context: AssistantContext): string {
   if (context.programme) {
     lines.push(`Programme applied for: ${context.programme}`)
     if (context.windowOpen && context.price !== undefined) {
-      lines.push(`Access Scholarship price: ${naira(context.price)} a month (standard fee ${naira(context.standardPrice ?? 100000)} once), window closes ${context.closesOn}.`)
+      const price = context.vatApplies
+        ? `${naira(context.price)} a month plus 7.5% VAT and the Paystack fee${context.monthlyTotal ? ` (${naira(context.monthlyTotal)} in all)` : ''}`
+        : `${naira(context.price)} a month (their locked rate, no VAT; the Paystack fee applies)`
+      lines.push(`Access Scholarship price for this applicant: ${price}. Standard fee ${naira(context.standardPrice ?? 100000)} once plus VAT. Window closes ${context.closesOn}.`)
     } else if (context.standardPrice !== undefined) {
       lines.push(`No scholarship window is open now; the standard fee ${naira(context.standardPrice)} applies.`)
     }

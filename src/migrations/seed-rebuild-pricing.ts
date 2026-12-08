@@ -5,12 +5,12 @@
  * For every published, paid programme that has no standard fee yet:
  *   - standardPrice        = 100000 (one-off standard fee)
  *   - standardMonthlyPrice = 40000  (standard monthly fee)
- *   - price                = 2000   (Access Scholarship price per month)
+ *   - price                = 3000   (Access Scholarship price per month, new learners)
  * and, for every paid programme, the two monthly Paystack plans if they don't exist yet:
- *   - "Access Scholarship" plan: ₦2,000 a month (kind scholarship; only sold while a window is open)
+ *   - "Access Scholarship" plan: ₦3,000 a month (kind scholarship, tier current; only sold while a window is open)
  *   - "Standard monthly" plan:   ₦40,000 a month (kind standard)
  * Creating plans calls the Paystack API, so it needs PAYSTACK_SECRET_KEY and --execute. The
- * Paystack plan charges the price plus the Paystack fee (₦2,031 for ₦2,000; see billing.ts).
+ * Paystack plan charges the price plus 7.5% VAT plus the Paystack fee (₦3,376 for ₦3,000; see scholarship-tiers.ts).
  * and ticks `phoneFriendly` for titles matching Canva Design, Smartphone Videography, Mobile Graphics Design, Mobile Streaming,
  * Data Analysis or Product Management (the owner confirms or adjusts these in the admin).
  *
@@ -24,11 +24,13 @@ import { loadEnv } from 'payload/node'
 import { getPayload } from 'payload'
 import type { Payload } from 'payload'
 import { createPlan } from '../lib/paystack.js'
-import { withPaystackFee } from '../lib/billing.js'
+import { planCharge } from '../lib/scholarship-tiers.js'
 
 const STANDARD_PRICE = 100000
 const STANDARD_MONTHLY_PRICE = 40000
-const SCHOLARSHIP_PRICE = 2000
+// From the year-end cohort the scholarship is ₦3,000 a month for new learners (tier `current`). The ₦2,000
+// `legacy` plan exists only for learners who joined before; the ₦2,500 coupon plan comes from seed:year-end-cohort.
+const SCHOLARSHIP_PRICE = 3000
 const PHONE_FRIENDLY_PATTERNS = [/canva/i, /smart\s?-?phone\s+videograph/i, /mobile\s+graphic/i, /mobile\s+stream/i, /data\s+analy/i, /product\s+manag/i]
 
 interface CourseRow {
@@ -42,6 +44,7 @@ interface CourseRow {
 
 interface PlanSpec {
   kind: 'scholarship' | 'standard'
+  tier?: 'current'
   name: string
   price: number
 }
@@ -49,7 +52,7 @@ interface PlanSpec {
 /** Ensures the course has an active monthly plan of each kind with a Paystack plan code. */
 async function ensurePlans(payload: Payload, course: CourseRow, execute: boolean, report: string[]): Promise<void> {
   const specs: PlanSpec[] = [
-    { kind: 'scholarship', name: `${course.title}: Access Scholarship (monthly)`, price: SCHOLARSHIP_PRICE },
+    { kind: 'scholarship', tier: 'current', name: `${course.title}: Access Scholarship (monthly)`, price: SCHOLARSHIP_PRICE },
     { kind: 'standard', name: `${course.title}: Standard (monthly)`, price: STANDARD_MONTHLY_PRICE },
   ]
   const existing = await payload.find({
@@ -60,23 +63,23 @@ async function ensurePlans(payload: Payload, course: CourseRow, execute: boolean
     overrideAccess: true,
   })
   for (const spec of specs) {
-    const found = existing.docs.find((plan) => (plan.kind ?? 'standard') === spec.kind && plan.paystackPlanCode)
+    const found = existing.docs.find((plan) => (plan.kind ?? 'standard') === spec.kind && (spec.kind !== 'scholarship' || (plan as { scholarshipTier?: string | null }).scholarshipTier === 'current') && plan.paystackPlanCode)
     if (found) {
       report.push(`${course.title}: ${spec.kind} plan exists (₦${found.price}/month, ${found.paystackPlanCode})`)
       continue
     }
     if (!execute) {
-      report.push(`${course.title}: would create ${spec.kind} plan ₦${spec.price}/month (₦${withPaystackFee(spec.price)} with the Paystack fee) on Paystack`)
+      report.push(`${course.title}: would create ${spec.kind} plan ₦${spec.price}/month (₦${planCharge(spec).total} with VAT and the Paystack fee) on Paystack`)
       continue
     }
     if (!process.env.PAYSTACK_SECRET_KEY) {
       report.push(`${course.title}: SKIPPED ${spec.kind} plan (PAYSTACK_SECRET_KEY not set)`)
       continue
     }
-    const code = await createPlan(spec.name, withPaystackFee(spec.price), 'monthly')
+    const code = await createPlan(spec.name, planCharge(spec).total, 'monthly')
     await payload.create({
       collection: 'plans',
-      data: { name: spec.name, course: course.id, price: spec.price, interval: 'monthly', kind: spec.kind, paystackPlanCode: code, isActive: true },
+      data: { name: spec.name, course: course.id, price: spec.price, interval: 'monthly', kind: spec.kind, ...(spec.tier ? { scholarshipTier: spec.tier } : {}), paystackPlanCode: code, isActive: true },
       overrideAccess: true,
     })
     report.push(`${course.title}: created ${spec.kind} plan ₦${spec.price}/month (${code})`)

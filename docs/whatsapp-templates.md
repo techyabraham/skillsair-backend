@@ -1,5 +1,7 @@
 # WhatsApp message templates
 
+> **Year-end cohort:** six templates below state "₦2,000 a month" and are only sent to learners whose price is ₦2,000 until they are re-submitted with the price as a variable. See [YEAR-END-COHORT.md](YEAR-END-COHORT.md).
+
 SkillsAir sends WhatsApp messages through the **Meta WhatsApp Cloud API** (`src/lib/whatsapp.ts`). Nothing is sent unless `WHATSAPP_ENABLED=true`, so development and tests never message real people.
 
 The owner submits these templates in **WhatsApp Manager → Message templates**. Template names, languages, button order and quick-reply payloads must match exactly, because the backend refers to them by name and button index.

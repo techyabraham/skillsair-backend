@@ -1,8 +1,10 @@
 /**
- * Moves each active Paystack plan to the price plus the Paystack fee (₦2,000 → ₦2,031), so card
- * subscriptions pass the fee on like transfer and OPay payments do (see paystackFee in billing.ts).
+ * Moves each active Paystack plan to what the learner is charged: the price, plus 7.5% VAT where it
+ * applies, plus the Paystack fee (see planCharge in scholarship-tiers.ts). The ₦2,000 legacy plan is
+ * already at ₦2,031 and is left exactly as it is; standard plans gain VAT; the new ₦3,000 and
+ * ₦2,500 plans are created at their final amounts by seed:year-end-cohort.
  * Until a plan is updated, card checkout for it stops with "Paystack plan does not match".
- * Existing card subscribers keep the amount they signed up for.
+ * Existing card subscribers keep the amount they signed up for (Paystack is told not to change them).
  *
  * Dry run by default; nothing changes at Paystack without --execute. Needs PAYSTACK_SECRET_KEY
  * (the live key in production).
@@ -13,12 +15,14 @@
 import { loadEnv } from 'payload/node'
 import { getPayload } from 'payload'
 import { getPlan, updatePlanAmount } from '../lib/paystack.js'
-import { withPaystackFee } from '../lib/billing.js'
+import { planCharge } from '../lib/scholarship-tiers.js'
 
 interface PlanRow {
   id: number
   name: string
   price: number
+  kind?: string | null
+  scholarshipTier?: string | null
   paystackPlanCode?: string | null
 }
 
@@ -40,7 +44,7 @@ async function run(): Promise<void> {
       rows.push(`${plan.name}: no Paystack plan code (skipped)`)
       continue
     }
-    const target = withPaystackFee(Number(plan.price))
+    const target = planCharge({ price: Number(plan.price), kind: plan.kind, scholarshipTier: plan.scholarshipTier }).total
     try {
       const current = await getPlan(plan.paystackPlanCode)
       const currentNgn = current.amount / 100

@@ -11,7 +11,9 @@ import { AppError } from '../../types/index.js'
 import { ownsCourseOutright, relationId } from '../../lib/course-access.js'
 import { requirePrerequisites } from '../../lib/prerequisites.js'
 import { assertCanStartPlan, assertNoCurrentSubscription } from '../../lib/subscription-guards.js'
-import { paystackFee, withPaystackFee } from '../../lib/billing.js'
+import { planCharge } from '../../lib/scholarship-tiers.js'
+import { prepareSubscriptionCheckout, rollbackCheckout } from '../../lib/subscription-checkout.js'
+import { attachOrder } from '../../lib/coupons.js'
 
 const subscribeSchema = z.object({
   attribution: z.string().max(1000).optional(),
@@ -27,6 +29,7 @@ interface PlanDoc {
   course: number | { id: number }
   interval: 'monthly' | 'annually'
   kind?: 'scholarship' | 'standard' | null
+  scholarshipTier?: 'legacy' | 'current' | 'coupon' | null
 }
 
 interface UserDoc {
@@ -58,9 +61,8 @@ async function handler(req: PayloadRequest): Promise<Response> {
   }
   await assertCanStartPlan(payload, plan, user.id)
   if (!plan.paystackPlanCode) throw new AppError('VALIDATION_ERROR', 'Subscription plan is not configured for billing')
-  // The Paystack plan charges the price plus the Paystack fee (passed on to the learner).
-  const charged = withPaystackFee(plan.price)
-  await verifyPlanConfiguration(plan.paystackPlanCode, charged, plan.interval)
+  // The Paystack plan charges the price, plus VAT where it applies, plus the Paystack fee.
+  await verifyPlanConfiguration(plan.paystackPlanCode, planCharge(plan).total, plan.interval)
   const courseId = relationId(plan.course)
   if (courseId === undefined) throw new AppError('VALIDATION_ERROR', 'Subscription plan has no course')
   const subscribedCourse = await payload.findByID({ collection: 'courses', id: courseId, depth: 0, overrideAccess: true }).catch(() => null)
@@ -79,7 +81,12 @@ async function handler(req: PayloadRequest): Promise<Response> {
 
   await attributeUser(payload, { userId: user.id, value: body.attribution, source: 'cookie_checkout' })
   const snapshot = await attributionSnapshot(payload, user.id)
+  // Same rules as the main checkout: tier, coupon, VAT. This endpoint starts immediately and takes
+  // no coupon, so the coupon plan is only reachable here through a learner's own locked rate.
+  const prepared = await prepareSubscriptionCheckout(payload, { plan, userId: user.id, billing: 'card' })
+  const charged = prepared.charge.total
   const reference = generatePaystackReference('subscription', user.id)
+  try {
   const order = await payload.create({
     collection: 'orders',
     data: {
@@ -91,10 +98,11 @@ async function handler(req: PayloadRequest): Promise<Response> {
       currency: 'NGN',
       status: 'pending',
       reference,
-      metadata: { ...snapshot, paymentMethod: 'paystack', billing: 'card', price: plan.price, paystackFee: paystackFee(plan.price) },
+      metadata: { ...snapshot, paymentMethod: 'paystack', billing: 'card', ...prepared.metadata },
     },
     overrideAccess: true,
   })
+  if (prepared.reservation) await attachOrder(payload, prepared.reservation.redemptionId, Number(order.id))
 
   const paystackResponse = await initializeTransaction({
     amount: Math.round(charged * 100),
@@ -118,6 +126,10 @@ async function handler(req: PayloadRequest): Promise<Response> {
     undefined,
     201,
   )
+  } catch (err) {
+    await rollbackCheckout(payload, prepared)
+    throw err
+  }
 }
 
 export const subscribeEndpoint: Endpoint = {

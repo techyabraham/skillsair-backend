@@ -3,6 +3,14 @@ import { relationId, findLeadForUser, formatLagosDate, type LeadDoc } from '../l
 import { getScholarshipWindow, windowIsOpen, certificatePrice } from '../pricing.js'
 import { accessGraceDays, stopBillingOnComplete } from '../billing.js'
 import { hasPriceLock, nextProgrammeLockDays } from '../price-lock.js'
+import { CURRENT_SCHOLARSHIP_PRICE } from '../scholarship-tiers.js'
+import { featuredCoupon } from '../coupons.js'
+
+/** "a", "a or b", "a, b or c". */
+export function orList(items: string[]): string {
+  if (items.length <= 1) return items[0] ?? ''
+  return `${items.slice(0, -1).join(', ')} or ${items[items.length - 1]}`
+}
 import { phoneFriendlyAlternatives } from '../offers.js'
 import { careerExplainer } from '../../content/career-explainers.js'
 import { offerFor } from './templates.js'
@@ -109,6 +117,7 @@ export async function loadPerson(payload: Payload, ref: PersonRef): Promise<Load
       subscriptions: subscriptions.docs.map((doc) => ({
         id: Number(doc.id), courseId: Number(relationId(doc.course)), status: doc.status as PersonSnapshot['subscriptions'][number]['status'],
         lastFailedAt: ms((doc as { lastFailedAt?: string | null }).lastFailedAt), currentPeriodEnd: ms(doc.currentPeriodEnd),
+        startsAt: ms((doc as { startsAt?: string | null }).startsAt),
         billing: (doc as { billing?: string | null }).billing === 'manual' ? 'manual' : 'card',
         failedAttempts: Number((doc as { failedAttempts?: number | null }).failedAttempts ?? 0), updatedAt: ms(doc.updatedAt) ?? 0,
       })),
@@ -186,6 +195,16 @@ export interface MessageData {
   closesAt: string | null
   priceLocked: boolean
   price: number
+  /** The monthly scholarship charge carries 7.5% VAT (every plan except the ₦2,000 legacy rate). */
+  vatApplies: boolean
+  /** What the monthly scholarship plan charges in all: price + VAT + Paystack fee. Null when unknown. */
+  monthlyTotal: number | null
+  /** Date the programme opens, when the learner chose a later start and it has not opened yet. Empty otherwise. */
+  startsOn: string
+  /** The start dates on offer besides "Immediately", e.g. "January 2027, February 2027 or March 2027". Empty when there are none. */
+  startMonths: string
+  /** A live limited coupon this person could use (new learners only, window open), or null. */
+  coupon: { code: string; price: number; places: number; endsOn: string } | null
   standardPrice: number
   standardMonthlyPrice: number | null
   certificatePrice: number
@@ -362,6 +381,17 @@ export async function buildMessageData(payload: Payload, person: LoadedPerson, s
   const school = (course?.categories ?? []).find((category): category is { id: number; name?: string; freeExercise?: string | null } => typeof category === 'object' && category !== null)
   const explainer = careerExplainer(school?.name ?? '')
   const offer = await offerFor(payload, stage.courseId, userId)
+  // A live limited coupon is mentioned in the announcement emails (Track A) when it applies to this person.
+  let coupon: MessageData['coupon'] = null
+  if (stage.track === 'A' && offer && offer.windowOpen && !offer.priceLocked) {
+    const featured = await featuredCoupon(payload, now)
+    if (featured) {
+      const withCoupon = await offerFor(payload, stage.courseId, userId, featured.code)
+      if (withCoupon?.coupon?.applied) {
+        coupon = { code: featured.code, price: withCoupon.price, places: featured.remaining, endsOn: lagosDate(Date.parse(featured.endsAt), { day: 'numeric', month: 'long' }) }
+      }
+    }
+  }
   const resumeCode = person.lead?.resumeCode ?? null
 
   const learning = userId && stage.courseId && ['I', 'R', 'T', 'D', 'C'].includes(stage.track)
@@ -376,7 +406,7 @@ export async function buildMessageData(payload: Payload, person: LoadedPerson, s
 
   // The programme's current (or latest) subscription, for billing dates.
   const subscriptions = userId && stage.courseId
-    ? ((await payload.find({ collection: 'subscriptions', where: { and: [{ user: { equals: userId } }, { course: { equals: stage.courseId } }] }, sort: '-createdAt', limit: 10, depth: 0, overrideAccess: true })).docs as unknown as Array<{ id: number; status: string; billing?: string | null; currentPeriodStart?: string; currentPeriodEnd?: string | null; lastFailedAt?: string | null; createdAt: string }>)
+    ? ((await payload.find({ collection: 'subscriptions', where: { and: [{ user: { equals: userId } }, { course: { equals: stage.courseId } }] }, sort: '-createdAt', limit: 10, depth: 0, overrideAccess: true })).docs as unknown as Array<{ id: number; status: string; billing?: string | null; currentPeriodStart?: string; startsAt?: string | null; currentPeriodEnd?: string | null; lastFailedAt?: string | null; createdAt: string }>)
     : []
   const subscription = stage.subjectId.startsWith('sub:') ? subscriptions.find((item) => item.id === Number(stage.subjectId.slice(4))) ?? subscriptions[0] : subscriptions[0]
   const periodEnd = subscription?.currentPeriodEnd ?? null
@@ -441,7 +471,12 @@ export async function buildMessageData(payload: Payload, person: LoadedPerson, s
     closesDay: window.closesAt !== null ? lagosDate(window.closesAt, { weekday: 'long', day: 'numeric', month: 'long' }) : '',
     closesAt: window.closesAt !== null ? new Date(window.closesAt).toISOString() : null,
     priceLocked: Boolean(offer?.priceLocked),
-    price: offer?.price ?? 2000,
+    price: offer?.price ?? CURRENT_SCHOLARSHIP_PRICE,
+    vatApplies: Boolean(offer?.monthlyCharge && offer.monthlyCharge.vat > 0),
+    monthlyTotal: offer?.monthlyCharge?.total ?? null,
+    startMonths: orList((offer?.startOptions ?? []).filter((option) => option.startsAt).map((option) => option.label)),
+    coupon,
+    startsOn: subscription?.startsAt && Date.parse(subscription.startsAt) > now ? lagosDate(Date.parse(subscription.startsAt), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) : '',
     standardPrice: offer?.standardPrice ?? 100000,
     standardMonthlyPrice: offer?.standardMonthlyPrice ?? null,
     certificatePrice: certificatePrice(),
@@ -454,7 +489,7 @@ export async function buildMessageData(payload: Payload, person: LoadedPerson, s
     weekPlan: learning?.weekPlan ?? [],
     completedOn,
     reference: extra.reference ?? orderReference ?? '',
-    amount: extra.amount ?? offer?.price ?? 2000,
+    amount: extra.amount ?? offer?.monthlyCharge?.total ?? offer?.price ?? CURRENT_SCHOLARSHIP_PRICE,
     paidAt: extra.paidAt ?? lagosDate(now),
     billingDay: periodEnd ? ordinal(Number(lagosDate(periodEnd, { day: 'numeric' }))) : '',
     monthNumber: Math.max(1, Math.floor((now - firstStart) / (30 * 86_400_000)) + 1),
