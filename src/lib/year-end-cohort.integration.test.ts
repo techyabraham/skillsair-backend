@@ -22,6 +22,8 @@ test('year-end cohort: checkout, coupon, VAT, locked ₦2,000 rate and later sta
   const { fulfillOrder } = await import('./order-fulfillment.js')
   const { scheduleDeferredBilling } = await import('./deferred-billing.js')
   const { requireCourseAccess } = await import('./course-access.js')
+  const { startProgrammeNow } = await import('./start-now.js')
+  const { planDayStart } = await import('./guided-plan.js')
   const { releaseExpiredReservations } = await import('./coupons.js')
 
   const payload = await getPayload({ config })
@@ -37,6 +39,7 @@ test('year-end cohort: checkout, coupon, VAT, locked ₦2,000 rate and later sta
   let reusableCard = true
   let failInitialize = false
   let subscriptionCounter = 0
+  let failDisable = false
   const realFetch = globalThis.fetch
   globalThis.fetch = (async (input: any, init?: any) => {
     const url = String(typeof input === 'string' ? input : input.url ?? input)
@@ -65,6 +68,10 @@ test('year-end cohort: checkout, coupon, VAT, locked ₦2,000 rate and later sta
     if (method === 'POST' && path === '/subscription') {
       subscriptionCounter++
       return ok({ subscription_code: `SUB_${stamp}_${subscriptionCounter}`, email_token: `tok_${subscriptionCounter}`, next_payment_date: body.start_date })
+    }
+    if (method === 'POST' && path === '/subscription/disable') {
+      if (failDisable) return new Response(JSON.stringify({ status: false, message: 'cannot disable right now' }), { status: 500 })
+      return ok({})
     }
     return new Response(JSON.stringify({ status: false, message: `unexpected Paystack call ${method} ${path}` }), { status: 500 })
   }) as typeof fetch
@@ -299,6 +306,107 @@ test('year-end cohort: checkout, coupon, VAT, locked ₦2,000 rate and later sta
     await fulfillOrder(payload, order.id)
     assert.equal(callsTo('/subscription').filter((c) => c.method === 'POST').length, before, 'no second Paystack subscription')
     assert.equal((await payload.find({ collection: 'subscriptions', where: { user: { equals: marchLearner.id } }, depth: 0, overrideAccess: true })).totalDocs, 1)
+  })
+
+  await t.test('a later start anchors the 12-week plan to the opening day, not the day they paid', async () => {
+    const enrolment = (await payload.find({ collection: 'enrollments', where: { and: [{ student: { equals: marchLearner.id } }, { course: { equals: courseId } }] }, depth: 0, overrideAccess: true })).docs[0] as any
+    assert.equal(enrolment.planStartedAt, '2027-02-28T23:00:00.000Z', 'Lagos midnight, 1 March 2027 (a Monday)')
+  })
+
+  await t.test('start now (card, March start): opens today, moves the paid month and the Paystack schedule to today, keeps the locked price', async () => {
+    const u = await newUser()
+    const r = await initiate(u, { type: 'subscription', planId: String(current.id), paymentMethod: 'paystack', startMonth: '2027-03' })
+    const order = await orderOf(r.json.data.orderId)
+    await pay(order.id)
+    const before = await subOf(u.id)
+    assert.match(before.paystackSubscriptionCode, /^SUB_/)
+    await assert.rejects(requireCourseAccess(payload, u.id, courseId), /opens on 1 March 2027/)
+    const calls0 = calls.length
+    const t0 = Date.now()
+    const result = await startProgrammeNow(payload, { subscriptionId: Number(before.id), userId: u.id })
+    assert.equal(result.started, true)
+    const after = await subOf(u.id)
+    // Access is open now.
+    assert.ok(Math.abs(Date.parse(after.startsAt) - t0) < 60_000, 'the start date is now')
+    await requireCourseAccess(payload, u.id, courseId)
+    // The paid month runs from today, so the next payment falls a month from today.
+    assert.equal(Date.parse(after.currentPeriodEnd) - Date.parse(after.currentPeriodStart), 30 * 86_400_000)
+    assert.equal(after.currentPeriodStart, after.startsAt)
+    // Paystack: the old schedule was switched off and a new one set up for the new date.
+    const mine = calls.slice(calls0)
+    const disabled = mine.find((c) => c.path === '/subscription/disable')!
+    assert.equal(disabled.body.code, before.paystackSubscriptionCode)
+    assert.equal(disabled.body.token, before.paystackEmailToken)
+    const created = mine.find((c) => c.method === 'POST' && c.path === '/subscription')!
+    assert.equal(created.body.start_date, after.currentPeriodEnd, 'first automatic charge is one month from today')
+    assert.notEqual(after.paystackSubscriptionCode, before.paystackSubscriptionCode)
+    assert.match(after.paystackSubscriptionCode, /^SUB_/)
+    assert.equal((result as any).billingRescheduled, true)
+    // The locked price and the plan are untouched; the guided plan starts today.
+    assert.equal(after.priceLocked, before.priceLocked)
+    assert.equal(String((after.plan as any)?.id ?? after.plan), String((before.plan as any)?.id ?? before.plan))
+    const enrolment = (await payload.find({ collection: 'enrollments', where: { and: [{ student: { equals: u.id } }, { course: { equals: courseId } }] }, depth: 0, overrideAccess: true })).docs[0] as any
+    assert.equal(enrolment.planStartedAt, new Date(planDayStart(t0)).toISOString())
+  })
+
+  await t.test('start now twice does nothing the second time: no second Paystack call, no change', async () => {
+    const u = await newUser()
+    const r = await initiate(u, { type: 'subscription', planId: String(current.id), paymentMethod: 'paystack', startMonth: '2027-02' })
+    await pay((await orderOf(r.json.data.orderId)).id)
+    const sub = await subOf(u.id)
+    await startProgrammeNow(payload, { subscriptionId: Number(sub.id), userId: u.id })
+    const once = await subOf(u.id)
+    const calls1 = calls.length
+    const again = await startProgrammeNow(payload, { subscriptionId: Number(sub.id), userId: u.id })
+    assert.deepEqual({ started: again.started, reason: (again as any).reason }, { started: false, reason: 'already_started' })
+    assert.equal(calls.length, calls1, 'no Paystack calls')
+    const twice = await subOf(u.id)
+    assert.equal(twice.startsAt, once.startsAt)
+    assert.equal(twice.currentPeriodEnd, once.currentPeriodEnd)
+    assert.equal(twice.paystackSubscriptionCode, once.paystackSubscriptionCode)
+  })
+
+  await t.test('start now by bank transfer: moves the dates, and never touches Paystack', async () => {
+    const u = await newUser()
+    const r = await initiate(u, { type: 'subscription', planId: String(current.id), paymentMethod: 'bank_transfer', startMonth: '2027-02' })
+    await pay((await orderOf(r.json.data.orderId)).id)
+    const before = await subOf(u.id)
+    assert.equal(before.billing, 'manual')
+    const calls0 = calls.length
+    const result = await startProgrammeNow(payload, { subscriptionId: Number(before.id), userId: u.id })
+    assert.equal(result.started, true)
+    const after = await subOf(u.id)
+    assert.ok(Date.parse(after.startsAt) < Date.parse(before.startsAt))
+    assert.equal(Date.parse(after.currentPeriodEnd) - Date.parse(after.startsAt), 30 * 86_400_000)
+    assert.equal(calls.slice(calls0).filter((c) => c.path.startsWith('/subscription')).length, 0, 'no Paystack subscription calls for a month-by-month plan')
+    await requireCourseAccess(payload, u.id, courseId)
+  })
+
+  await t.test('start now: if Paystack cannot switch the old schedule off, nothing changes and trying again works', async () => {
+    const u = await newUser()
+    const r = await initiate(u, { type: 'subscription', planId: String(current.id), paymentMethod: 'paystack', startMonth: '2027-03' })
+    await pay((await orderOf(r.json.data.orderId)).id)
+    const before = await subOf(u.id)
+    failDisable = true
+    await assert.rejects(startProgrammeNow(payload, { subscriptionId: Number(before.id), userId: u.id }), /nothing has changed/i)
+    failDisable = false
+    const unchanged = await subOf(u.id)
+    assert.equal(unchanged.startsAt, before.startsAt)
+    assert.equal(unchanged.currentPeriodEnd, before.currentPeriodEnd)
+    assert.equal(unchanged.paystackSubscriptionCode, before.paystackSubscriptionCode)
+    await assert.rejects(requireCourseAccess(payload, u.id, courseId), /opens on 1 March 2027/)
+    assert.equal((await startProgrammeNow(payload, { subscriptionId: Number(before.id), userId: u.id })).started, true)
+  })
+
+  await t.test('start now: only the owner can do it, and a plan that is not active cannot', async () => {
+    const owner = await newUser()
+    const other = await newUser()
+    const r = await initiate(owner, { type: 'subscription', planId: String(current.id), paymentMethod: 'paystack', startMonth: '2027-03' })
+    await pay((await orderOf(r.json.data.orderId)).id)
+    const sub = await subOf(owner.id)
+    await assert.rejects(startProgrammeNow(payload, { subscriptionId: Number(sub.id), userId: other.id }), /No subscription found/)
+    await payload.update({ collection: 'subscriptions', id: sub.id, data: { status: 'cancelled' }, overrideAccess: true })
+    await assert.rejects(startProgrammeNow(payload, { subscriptionId: Number(sub.id), userId: owner.id }), /not active/)
   })
 
   await t.test('a failed first attempt to schedule billing is retried by the job and then succeeds exactly once', async () => {

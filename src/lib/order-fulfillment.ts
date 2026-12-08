@@ -2,6 +2,7 @@ import { recordCommissionForOrder } from './ambassadors/commissions.js'
 import type { Payload } from 'payload'
 import { logger } from './logger.js'
 import { addDays } from '../utils/date-helpers.js'
+import { planDayStart } from './guided-plan.js'
 import { issueCertificate } from '../hooks/courses/afterComplete.js'
 import { MANUAL_ENROLLMENT_REF, relationId } from './course-access.js'
 import { withLock } from './locks.js'
@@ -142,8 +143,14 @@ async function fulfillLockedOrder(payload: Payload, orderId: number | string): P
     paidSubscriptionId = subscriptionId === undefined ? undefined : Number(subscriptionId)
     const enrollments = await payload.find({ collection: 'enrollments', where: { and: [{ student: { equals: userId } }, { course: { equals: courseId } }] }, limit: 1, overrideAccess: true })
     const enrollment = enrollments.docs[0]
-    if (!enrollment) await payload.create({ collection: 'enrollments', data: { student: userId, course: courseId, status: 'active', orderId: doc.reference, subscription: subscriptionId }, overrideAccess: true })
-    else if (enrollment.subscription || enrollment.orderId === MANUAL_ENROLLMENT_REF) await payload.update({ collection: 'enrollments', id: enrollment.id, data: { subscription: subscriptionId, ...(enrollment.orderId === MANUAL_ENROLLMENT_REF ? { orderId: doc.reference } : {}) }, overrideAccess: true })
+    // A later start: the guided plan begins on the opening day, not the day they paid, so week 1 is not spent before the programme opens.
+    let planStartedAt: string | undefined
+    if (!renewing && subscriptionId !== undefined) {
+      const startRow = (await payload.findByID({ collection: 'subscriptions', id: subscriptionId, depth: 0, overrideAccess: true })) as { startsAt?: string | null }
+      if (startRow.startsAt) planStartedAt = new Date(planDayStart(Date.parse(startRow.startsAt))).toISOString()
+    }
+    if (!enrollment) await payload.create({ collection: 'enrollments', data: { student: userId, course: courseId, status: 'active', orderId: doc.reference, subscription: subscriptionId, ...(planStartedAt ? { planStartedAt } : {}) }, overrideAccess: true })
+    else if (enrollment.subscription || enrollment.orderId === MANUAL_ENROLLMENT_REF) await payload.update({ collection: 'enrollments', id: enrollment.id, data: { subscription: subscriptionId, ...(enrollment.orderId === MANUAL_ENROLLMENT_REF ? { orderId: doc.reference } : {}), ...(planStartedAt ? { planStartedAt } : {}) }, overrideAccess: true })
     // Card + later start: set up Paystack's monthly billing to begin when the second month is due.
     // A hiccup here never blocks the learner; the fulfilment job keeps retrying (see deferred-billing.ts).
     if (meta.deferredCard && !renewing && subscriptionId !== undefined) {

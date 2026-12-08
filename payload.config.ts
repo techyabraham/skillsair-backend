@@ -91,6 +91,7 @@ import { verifyCertificateEndpoint } from './src/endpoints/certificates/verify.j
 import { purchaseCertificateEndpoint } from './src/endpoints/certificates/purchase.js'
 import { subscribeEndpoint } from './src/endpoints/subscriptions/subscribe.js'
 import { cancelSubscriptionEndpoint } from './src/endpoints/subscriptions/cancel.js'
+import { startNowEndpoint } from './src/endpoints/subscriptions/start-now.js'
 import { subscriptionWebhookEndpoint } from './src/endpoints/subscriptions/webhook.js'
 import { extendAccessEndpoint } from './src/endpoints/admin/extend-access.js'
 import { manualEnrolEndpoint } from './src/endpoints/admin/manual-enrol.js'
@@ -330,6 +331,7 @@ export default buildConfig(mountPrefixedEndpoints({
     purchaseCertificateEndpoint,
     subscribeEndpoint,
     cancelSubscriptionEndpoint,
+    startNowEndpoint,
     subscriptionWebhookEndpoint,
     extendAccessEndpoint,
     manualEnrolEndpoint,

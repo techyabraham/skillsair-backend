@@ -16,6 +16,8 @@ The Paystack fee is worked out on price + VAT, so SkillsAir still receives price
 
 Learners also choose **when to start**: Immediately, January, February or March. They pay when they enrol (which secures their price, and the coupon place) and the programme opens on the date they chose.
 
+**Start now, any time.** A learner who chose a later date (say March) can open the programme earlier, today or in between, with the "Start my programme now" action (`POST /subscriptions/start-now`, body `{ "subscriptionId": "<id>" }`). Only the owner of the subscription can do it, only while it is active and not yet started, and only once (a second call changes nothing). What moves with it: access opens now; the month they paid for runs from today (30 days, same length of access), so the next payment falls a month from today; for card learners the Paystack monthly schedule is switched off and set up again for the new date (if Paystack cannot switch the old one off, nothing changes and they can retry; if setting up the new one hiccups, the billing job retries it); the 12-week guided plan starts today (Monday if today is a weekend). The price they locked at checkout never changes. For a later start, the guided plan is anchored to the opening day, not the payment day.
+
 ## How the ₦2,000 promise is kept
 
 - The migration marks every existing scholarship plan `legacy`. Nothing about those plans, their Paystack plan codes, or any existing subscription changes.
@@ -70,19 +72,19 @@ This is automatic: once the window is open, the hourly lifecycle run (at five pa
 2. **Sending hours: 8am to 8pm Lagos time, never on a Sunday.** Open it on a Saturday morning and people are emailed that morning; open it on a Saturday night or a Sunday and they are emailed from 8:05am on Monday. (Tested: nothing at 9pm Saturday or on Sunday, everything on Monday morning.)
 3. **Pace.** At most 500 marketing emails per hourly run (`LIFECYCLE_MAX_MARKETING_PER_RUN`), and one marketing email per person per day. A list of 3,000 takes about 6 sending hours. Do not raise the limit during email warm-up (`docs/email-deliverability.md`).
 4. **Three-day expiry.** If a person's email has not gone out within 3 days of the window opening, it is skipped rather than sent late.
-5. **Consent.** Only people who ticked marketing consent are emailed. Anyone who opted out, whose address bounced or complained, or who has had no engagement for 90 days ("sunset") is not. No marketing email is sent to them by design.
+5. **Consent.** On this codebase everyone who gave an email address is on the marketing list until they opt out (see `src/lib/marketing-permission.ts`), so people who never ticked a box are emailed too. Anyone who opted out (unsubscribe, STOP, preference centre), turned "offers" off, whose address bounced or complained, or who has had no engagement for 90 days ("sunset") is not. No marketing email is sent to them by design.
 6. **Weekly cap.** Someone who has already had 3 marketing emails in the past 7 days is held back until that clears.
 7. **Who is covered.** People who started an application on the site (including those who then created an account). A person who created an account directly, without ever applying, has no application record and is **not** reached by this email. Count them (and everyone else) before launch:
 
 ```sql
 -- People who applied and have not paid, by whether they can be emailed
-select status, marketing_consent, opted_out_at is not null as opted_out,
+select status, opted_out_at is not null as opted_out,
        email_suppressed is not null as suppressed, sunset_at is not null as sunset, count(*)
 from leads where status in ('new','contacted','offer_viewed','account_created')
-group by 1,2,3,4,5 order by 6 desc;
+group by 1,2,3,4 order by 5 desc;
 
 -- Registered, never applied, never paid (not reached by the email above)
-select count(*) filter (where u.marketing_consent = 'opted_in') as consenting, count(*) as total
+select count(*) filter (where coalesce(u.marketing_consent, 'unknown') <> 'opted_out') as can_be_emailed, count(*) as total
 from users u
 where u.role = 'student'
   and not exists (select 1 from leads l where lower(l.email) = lower(u.email))
@@ -103,4 +105,4 @@ Before you open the window, set it to open and run `npm run lifecycle:dry-run --
 ## Tests
 
 - `npm test`: 101 unit tests (pricing, tiers, locks, access, lifecycle, emails, WhatsApp guards).
-- `npm run test:integration`: needs a throwaway Postgres with `npx payload migrate` applied, plus Redis. Includes 150 people racing for 100 coupon places, 17 end-to-end checkout scenarios, and 8 scenarios that run the real lifecycle engine to show exactly who gets the reopening email and when (every row of the price table, the locked ₦2,000 rate, later starts by card and by transfer, retries, and rollbacks). It runs in production mode so the schema comes only from the migrations.
+- `npm run test:integration`: needs a throwaway Postgres with `npx payload migrate` applied, plus Redis. Includes 150 people racing for 100 coupon places, 23 end-to-end scenarios (checkout, later starts, and "start now"), and 8 scenarios that run the real lifecycle engine to show exactly who gets the reopening email and when (every row of the price table, the locked ₦2,000 rate, later starts by card and by transfer, retries, and rollbacks). It runs in production mode so the schema comes only from the migrations. These scripts can exit 0 even when a check fails: look for `not ok` in the output (`... | grep -c 'not ok'` must print 0).
