@@ -37,9 +37,17 @@ test('coupon places: integration (real Postgres)', { skip: !enabled && 'DATABASE
     })
     return Number(doc.id)
   }
-  const course = await db.execute(sql`INSERT INTO courses (title, level) VALUES (${`Coupon test ${stamp}`}, 'beginner') RETURNING id`)
-  const plan = await db.execute(sql`INSERT INTO plans (name, course_id, price, interval, kind, scholarship_tier) VALUES ('Coupon test plan', ${Number(course.rows[0]!.id)}, 2500, 'monthly', 'scholarship', 'coupon') RETURNING id`)
-  const planId = Number(plan.rows[0]!.id)
+  const course = await payload.create({
+    collection: 'courses',
+    data: { title: `Coupon test ${stamp}`, slug: `coupon-test-${stamp}`, level: 'beginner', status: 'published', price: 3000, standardPrice: 100_000, standardMonthlyPrice: 40_000 } as never,
+    overrideAccess: true,
+  })
+  const plan = await payload.create({
+    collection: 'plans',
+    data: { name: 'Coupon test plan', course: Number(course.id), price: 2500, interval: 'monthly', kind: 'scholarship', scholarshipTier: 'coupon', paystackPlanCode: `PLN_coupon_${stamp}`, isActive: true } as never,
+    overrideAccess: true,
+  })
+  const planId = Number(plan.id)
   const failsWith = (promise: Promise<unknown>, pattern: RegExp) => assert.rejects(promise, pattern)
 
   await t.test('150 people racing for 100 places: exactly 100 get one, 50 are told it is sold out', async () => {

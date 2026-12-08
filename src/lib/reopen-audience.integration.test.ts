@@ -43,7 +43,7 @@ test('reopened scholarship email: who gets it (real engine, live, fake Resend)',
     sent.push({ to: Array.isArray(body.to) ? body.to[0] : body.to, subject: body.subject, html: body.html ?? '', text: body.text ?? '' })
     return new Response(JSON.stringify({ id: `re_${sent.length}` }), { status: 200, headers: { 'content-type': 'application/json' } })
   }) as typeof fetch
-  const w1To = () => sent.filter((mail) => /open again/.test(mail.subject)).map((mail) => mail.to).sort()
+  const w1To = () => sent.filter((mail) => /open again/.test(mail.subject) && mail.to.includes(`-${uid}-`)).map((mail) => mail.to).sort()
 
   /* ---------- a programme with the new plans, a coupon, and a window that has just reopened ---------- */
   const course = await payload.create({ collection: 'courses', data: { title: `Reopen ${uid}`, slug: `reopen-${uid}`, level: 'beginner', status: 'published', price: 3000, standardPrice: 100_000, standardMonthlyPrice: 40_000 } as any, overrideAccess: true })
@@ -53,6 +53,8 @@ test('reopened scholarship email: who gets it (real engine, live, fake Resend)',
   }
   const code = `REOPEN${uid}`
   await payload.create({ collection: 'scholarship-coupons', data: { code, isActive: true, maxRedemptions: 100, startsAt: new Date(stamp - DAY).toISOString(), endsAt: new Date(stamp + 5 * DAY).toISOString() }, overrideAccess: true })
+  // Other suites share this database; only this test's coupon may be live.
+  await db.execute(sql`UPDATE scholarship_coupons SET is_active = false WHERE code <> ${code}`)
   // The owner has just reopened it: opens now, closes in 8 days.
   await payload.updateGlobal({ slug: 'scholarship-window', data: { isOpen: true, opensAt: new Date(stamp - 10 * 60_000).toISOString(), closesAt: new Date(stamp + 8 * DAY).toISOString(), startOptions: [] } as any, overrideAccess: true })
 
@@ -68,14 +70,15 @@ test('reopened scholarship email: who gets it (real engine, live, fake Resend)',
     await db.execute(sql`UPDATE leads SET created_at = ${new Date(stamp - ageDays * DAY).toISOString()}::timestamptz WHERE id = ${Number(doc.id)}`)
     return doc as any
   }
-  async function leadWithAccount(tag: string, consent: boolean) {
+  // 'default' = never chose (on the list until they opt out), 'opted_in' = ticked marketing, 'opted_out', 'offers_off' = opted in, then turned offers off.
+  async function leadWithAccount(tag: string, mode: 'default' | 'opted_in' | 'opted_out' | 'offers_off') {
     const mail = email(tag)
     const user = await payload.create({
       collection: 'users',
-      data: { email: mail, password: 'Test-pass-12345!', firstName: tag, lastName: 'Acct', phone: '+2348012345678', role: 'student', isStudent: true, ...(consent ? { marketingConsent: 'opted_in', lifecycle: { emailPrefs: { offers: true, learningReminders: true } } } : {}) } as any,
+      data: { email: mail, password: 'Test-pass-12345!', firstName: tag, lastName: 'Acct', phone: '+2348012345678', role: 'student', isStudent: true, ...(mode === 'opted_in' ? { marketingConsent: 'opted_in', lifecycle: { emailPrefs: { offers: true, learningReminders: true } } } : {}), ...(mode === 'offers_off' ? { marketingConsent: 'opted_in', lifecycle: { emailPrefs: { offers: false, learningReminders: true } } } : {}), ...(mode === 'opted_out' ? { marketingConsent: 'opted_out' } : {}) } as any,
       overrideAccess: true,
     })
-    const doc = await payload.create({ collection: 'leads', data: { firstName: tag, email: mail, phone: '+2348012345678', course: courseId, status: 'account_created', user: user.id, marketingConsent: consent, marketingConsentAt: new Date(stamp - 30 * DAY).toISOString() } as any, overrideAccess: true })
+    const doc = await payload.create({ collection: 'leads', data: { firstName: tag, email: mail, phone: '+2348012345678', course: courseId, status: 'account_created', user: user.id, marketingConsent: mode === 'opted_in', marketingConsentAt: new Date(stamp - 30 * DAY).toISOString() } as any, overrideAccess: true })
     await db.execute(sql`UPDATE leads SET created_at = ${new Date(stamp - 20 * DAY).toISOString()}::timestamptz WHERE id = ${Number(doc.id)}`)
     await db.execute(sql`UPDATE users SET created_at = ${new Date(stamp - 20 * DAY).toISOString()}::timestamptz WHERE id = ${Number(user.id)}`)
     return { mail, user, lead: doc as any }
@@ -83,11 +86,13 @@ test('reopened scholarship email: who gets it (real engine, live, fake Resend)',
 
   const applied = await lead('applied')                                              // applied earlier, consented
   const waitlist = await lead('waitlist', { waitlist: true })                        // joined the waitlist
-  const withAccount = await leadWithAccount('account', true)                         // registered, never paid, consented
-  const noConsent = await lead('noconsent', { marketingConsent: false })             // never ticked marketing consent
+  const withAccount = await leadWithAccount('account', 'opted_in')                   // registered, never paid, ticked marketing
+  const accountDefault = await leadWithAccount('acctdefault', 'default')              // registered, never paid, never chose: on the list by default
+  const neverTicked = await lead('neverticked', { marketingConsent: false })         // never ticked marketing: on the list by default until they opt out
   const optedOut = await lead('optedout', { optedOutAt: new Date(stamp - 3 * DAY).toISOString() })
   const bounced = await lead('bounced', { emailSuppressed: 'bounced' })
-  const accountNoConsent = await leadWithAccount('acctnoconsent', false)
+  const accountOptedOut = await leadWithAccount('acctoptedout', 'opted_out')         // registered, opted out
+  const accountOffersOff = await leadWithAccount('acctoffersoff', 'offers_off')       // registered, turned offers off
   const paid = await lead('paid', { status: 'paid' })                                // already enrolled
   const lost = await lead('lost', { status: 'lost' })
   const tooNew = await lead('toonew', {}, 0)                                         // applied AFTER the window reopened
@@ -103,21 +108,21 @@ test('reopened scholarship email: who gets it (real engine, live, fake Resend)',
     assert.ok((sunday.deferredReasons.sunday ?? 0) >= 3, JSON.stringify(sunday.deferredReasons))
   })
 
-  await t.test('on Monday morning everyone eligible gets it: consenting leads, waitlist, and registered-but-unpaid accounts', async () => {
+  await t.test('on Monday morning everyone eligible gets it: leads, waitlist, and registered-but-unpaid accounts, including people who never ticked marketing', async () => {
     const summary = await runLifecycle(payload, at(2, 8, 5)) // Monday 08:05
     assert.equal(summary.dryRun, false)
-    assert.deepEqual(w1To(), [applied.email, waitlist.email, withAccount.mail].sort())
+    assert.deepEqual(w1To(), [applied.email, waitlist.email, withAccount.mail, accountDefault.mail, neverTicked.email].sort())
   })
 
-  await t.test('nobody else: no consent, opted out, bounced, account without consent, already paid, lost, or applied after it reopened', () => {
+  await t.test('nobody else: opted out, offers turned off, bounced, already paid, lost, or applied after it reopened', () => {
     const everyone = new Set(sent.map((mail) => mail.to))
-    for (const person of [noConsent, optedOut, bounced, accountNoConsent.lead, paid, lost, tooNew]) {
+    for (const person of [optedOut, bounced, accountOptedOut.lead, accountOffersOff.lead, paid, lost, tooNew]) {
       const subjects = sent.filter((mail) => mail.to === person.email).map((mail) => mail.subject)
       console.log('   ', person.email.split('-')[0], '→', subjects.length ? subjects.join(' | ') : '(nothing)')
       assert.ok(!subjects.some((subject) => /open again/.test(subject)), `${person.email} must not get the reopening email`)
     }
-    // Nothing marketing at all for people who did not consent, opted out, bounced, paid or were lost.
-    for (const person of [noConsent, optedOut, bounced, paid, lost]) {
+    // Nothing marketing at all for people who opted out, bounced, paid or were lost.
+    for (const person of [optedOut, bounced, paid, lost]) {
       const marketing = sent.filter((mail) => mail.to === person.email && /unsubscribe/i.test(mail.text + mail.html))
       assert.equal(marketing.length, 0, `${person.email} gets no marketing email`)
     }
@@ -137,8 +142,8 @@ test('reopened scholarship email: who gets it (real engine, live, fake Resend)',
   await t.test('running again does not email anyone twice', async () => {
     const before = sent.length
     await runLifecycle(payload, at(2, 9, 5))
-    assert.equal(w1To().length, 3)
-    assert.equal(sent.filter((mail) => /open again/.test(mail.subject)).length, 3)
+    assert.equal(w1To().length, 5)
+    assert.equal(sent.filter((mail) => /open again/.test(mail.subject) && mail.to.includes(`-${uid}-`)).length, 5)
     assert.ok(sent.length >= before)
   })
 
