@@ -2,6 +2,7 @@ import { resendAdapter } from '@payloadcms/email-resend'
 import type { PayloadEmailAdapter, SendEmailOptions } from 'payload'
 import { parseMailbox, sendViaCpaas, type CpaasAddress } from './cpaas.js'
 import { providerFor } from './email-provider.js'
+import { emailRedirectTarget, redirectSubject } from './email-redirect.js'
 
 /**
  * The adapter behind Payload's own emails (admin password reset, user verification). They are
@@ -33,7 +34,17 @@ export function transactionalEmailAdapter(options: { defaultFromAddress: string;
       name: 'skillsair-transactional',
       defaultFromAddress: options.defaultFromAddress,
       defaultFromName: options.defaultFromName,
-      sendEmail: async (message) => {
+      sendEmail: async (original) => {
+        const redirect = emailRedirectTarget()
+        const message = redirect
+          ? {
+              ...original,
+              to: redirect,
+              cc: undefined,
+              bcc: undefined,
+              subject: redirectSubject(original.subject ?? '', [...toAddresses(original.to), ...toAddresses(original.cc), ...toAddresses(original.bcc)].map((a) => a.address)),
+            }
+          : original
         if (providerFor('transactional') !== 'cpaas') return resendInstance.sendEmail(message)
         const to = toAddresses(message.to)
         const from = toAddresses(message.from)[0] ?? { address: options.defaultFromAddress, name: options.defaultFromName }

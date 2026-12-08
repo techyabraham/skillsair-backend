@@ -2,6 +2,7 @@ import { Resend } from 'resend'
 import { logger } from './logger.js'
 import { sendViaCpaas } from './cpaas.js'
 import { providerFor, type EmailStream } from './email-provider.js'
+import { emailRedirectTarget, redirectSubject } from './email-redirect.js'
 import { emailVerification, passwordReset } from '../emails/index.js'
 import { accountAccessExtended } from '../emails/account-access-extended.js'
 import { accountAdminEnrolment, type AccountAdminEnrolmentData } from '../emails/account-admin-enrolment.js'
@@ -98,6 +99,11 @@ async function sendWithCpaas(to: string, content: EmailContent, stream: EmailStr
 export async function sendEmail(to: string, content: EmailContent, options: SendEmailOptions = {}): Promise<string | null> {
   const stream = options.stream ?? 'transactional'
   const provider = providerFor(stream)
+  const redirect = emailRedirectTarget()
+  if (redirect) {
+    content = { ...content, subject: redirectSubject(content.subject, [to]) }
+    to = redirect
+  }
   try {
     return provider === 'cpaas' ? await sendWithCpaas(to, content, stream, options) : await sendWithResend(to, content, stream, options)
   } catch (err) {
