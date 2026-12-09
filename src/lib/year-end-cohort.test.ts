@@ -208,3 +208,15 @@ test('W1 for someone on a locked ₦2,000 rate mentions no VAT and no start-date
   assert.ok(!/start date/.test(r.text))
   assert.match(r.text, /₦2,000 a month/)
 })
+
+test('after the owner changes the fee: a new learner cannot buy the old plan, a locked learner keeps it', () => {
+  const none = { locked: false, tier: null } as const
+  const oldPlan = { price: 2500, isActive: false }
+  assert.equal(decidePlanAccess({ tier: 'current', windowOpen: true, lock: none, plan: oldPlan }).allowed, false)
+  assert.equal(decidePlanAccess({ tier: 'current', windowOpen: true, lock: none, plan: { price: 3000, isActive: true } }).allowed, true)
+  // Locked at 2500: may restart on the old (switched-off) 2500 plan, even with the window closed.
+  const lock = { locked: true, tier: 'current', price: 2500 } as const
+  assert.equal(decidePlanAccess({ tier: 'current', windowOpen: false, lock, plan: oldPlan }).allowed, true)
+  // ...but not on the new 3000 plan, which would be a different price.
+  assert.equal(decidePlanAccess({ tier: 'current', windowOpen: false, lock, plan: { price: 3000, isActive: true } }).allowed, false)
+})

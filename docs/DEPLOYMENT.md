@@ -1,6 +1,6 @@
 # Deploying the SkillsAir career-pathway rebuild
 
-> **Year-end cohort (2 Dec 2026):** the Access Scholarship is now ₦3,000 a month for new learners (₦2,500 with the limited coupon), with 7.5% VAT on every enrolment and a choice of start date. Learners who joined before keep ₦2,000. The ₦2,000 figures below describe the original launch; see [YEAR-END-COHORT.md](YEAR-END-COHORT.md) for what applies now and how to launch it.
+> **Year-end cohort (2 Dec 2026):** the Access Scholarship is now a monthly fee the owner sets in Studio (₦2,500 to start; an optional limited coupon can lower it), with 7.5% VAT on every enrolment and a choice of start date. Learners who joined before keep ₦2,000. The ₦2,000 figures below describe the original launch; see [YEAR-END-COHORT.md](YEAR-END-COHORT.md) for what applies now and how to launch it.
 
 This guide covers both services, so the same file lives in both repositories (`skillsair/docs/DEPLOYMENT.md` and `skillsair-backend/docs/DEPLOYMENT.md`). Keep the two copies in sync.
 

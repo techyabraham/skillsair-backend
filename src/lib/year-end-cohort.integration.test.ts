@@ -94,10 +94,10 @@ test('year-end cohort: checkout, coupon, VAT, locked ₦2,000 rate and later sta
   const coupon = await mkPlan('coupon', 2500)
   const standard = await mkPlan('standard', 40_000)
 
-  const setWindow = (open: boolean) => payload.updateGlobal({ slug: 'scholarship-window', data: { isOpen: open, opensAt: new Date(stamp - DAY).toISOString(), closesAt: new Date(stamp + (open ? 10 : -1) * DAY).toISOString(), startOptions: [] } as any, overrideAccess: true })
+  const setWindow = (open: boolean) => payload.updateGlobal({ slug: 'scholarship-window', data: { couponsEnabled: true, isOpen: open, opensAt: new Date(stamp - DAY).toISOString(), closesAt: new Date(stamp + (open ? 10 : -1) * DAY).toISOString(), startOptions: [] } as any, overrideAccess: true, context: { skipPlanSync: true } })
   await setWindow(true)
   const code = `YEAREND${stamp}`
-  const couponDoc = await payload.create({ collection: 'scholarship-coupons', data: { code, label: 'e2e', isActive: true, maxRedemptions: 3, startsAt: new Date(stamp - DAY).toISOString(), endsAt: new Date(stamp + 5 * DAY).toISOString() }, overrideAccess: true })
+  const couponDoc = await payload.create({ collection: 'scholarship-coupons', data: { code, label: 'e2e', price: 2500, isActive: true, maxRedemptions: 3, startsAt: new Date(stamp - DAY).toISOString(), endsAt: new Date(stamp + 5 * DAY).toISOString() }, overrideAccess: true, context: { skipPlanSync: true } })
 
   let userCounter = 0
   async function newUser(): Promise<{ id: number; token: string; ip: string }> {
@@ -480,12 +480,12 @@ test('year-end cohort: checkout, coupon, VAT, locked ₦2,000 rate and later sta
       assert.equal(r.status, 400, bad)
     }
     // Owner-configured dates replace the defaults.
-    await payload.updateGlobal({ slug: 'scholarship-window', data: { startOptions: [{ startsAt: '2027-02-08T00:00:00.000Z', label: 'February cohort', enabled: true }] } as any, overrideAccess: true })
+    await payload.updateGlobal({ slug: 'scholarship-window', data: { startOptions: [{ startsAt: '2027-02-08T00:00:00.000Z', label: 'February cohort', enabled: true }] } as any, overrideAccess: true, context: { skipPlanSync: true } })
     const offer = await offerFor(u.id)
     assert.deepEqual(offer.startOptions.map((o: any) => [o.id, o.label]), [['now', 'Immediately'], ['2027-02', 'February cohort']])
     assert.equal((await initiate(await newUser(), { type: 'subscription', planId: String(current.id), paymentMethod: 'paystack', startMonth: '2027-03' })).status, 400)
     assert.equal((await initiate(await newUser(), { type: 'subscription', planId: String(current.id), paymentMethod: 'bank_transfer', startMonth: '2027-02' })).status, 201)
-    await payload.updateGlobal({ slug: 'scholarship-window', data: { startOptions: [] } as any, overrideAccess: true })
+    await payload.updateGlobal({ slug: 'scholarship-window', data: { startOptions: [] } as any, overrideAccess: true, context: { skipPlanSync: true } })
   })
 
   await t.test('if Paystack is down the coupon place goes straight back', async () => {

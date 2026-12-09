@@ -13,7 +13,8 @@ import { planTier, type ScholarshipTier } from './scholarship-tiers.js'
  *   of finishing. After that, a new programme costs the price of the day.
  *
  * Year-end cohort (owner's rules, 2026-12-02): the Access Scholarship now has three tiers (see
- * scholarship-tiers.ts) and a learner keeps the tier they joined on. Everyone who joined before it
+ * scholarship-tiers.ts) and a learner keeps the tier and the exact price they joined on (the owner
+ * can change the fee later; nobody who already joined is affected). Everyone who joined before it
  * is on the ₦2,000 `legacy` tier, so their rate does not change. The lock decision below is
  * unchanged; `lockedTier` says which price it applies to.
  */
@@ -31,6 +32,8 @@ export interface LockSubscription {
   priceLocked: boolean
   /** The tier of the plan they joined on. Missing means `legacy`: every lock before the year-end cohort. */
   tier?: ScholarshipTier | null
+  /** The monthly price of the plan they joined on (before VAT). The owner can change the fee later; this is what they keep. */
+  price?: number | null
 }
 
 export interface LockEnrollment {
@@ -72,32 +75,44 @@ export function resolvePriceLock(
   return endsAt > now ? { locked: true, reason: 'next_programme', endsAt: new Date(endsAt).toISOString() } : NO_LOCK
 }
 
-const TIER_RANK: Record<ScholarshipTier, number> = { legacy: 0, coupon: 1, current: 2 }
-
-function cheapestTier(tiers: ScholarshipTier[]): ScholarshipTier | null {
-  return [...tiers].sort((a, b) => TIER_RANK[a] - TIER_RANK[b])[0] ?? null
+/** The rate a locked learner keeps: the tier and, once known, the exact monthly price they joined on. */
+export interface LockedRate {
+  tier: ScholarshipTier
+  /** null means "whatever the current fee is": a coupon learner's next programme, and old legacy locks. */
+  price: number | null
 }
 
 /**
- * The scholarship tier a locked learner keeps, or null when there is no lock.
+ * The rate a locked learner keeps, or null when there is no lock.
  *
- * - **restart**: the tier they joined this programme on (the cheapest, if they joined more than once).
- * - **next_programme**: the tier they joined on. A `coupon` learner's next programme is the `current`
- *   price: the year-end coupon is for the programme they bought, not for everything after it.
+ * - **restart**: the rate they joined this programme on (the cheapest, if they joined more than once).
+ * - **next_programme**: the rate they joined on. A `coupon` learner's next programme is the `current`
+ *   price of the day: the coupon is for the programme they bought, not for everything after it.
+ *
+ * The price is part of the rate because the owner can change the fee: someone who joined at ₦2,500
+ * keeps ₦2,500 after the fee moves to ₦3,000, and a new learner never gets the old fee.
  */
-export function lockedTier(lock: PriceLock, courseId: number, subscriptions: LockSubscription[]): ScholarshipTier | null {
+export function lockedRate(lock: PriceLock, courseId: number, subscriptions: LockSubscription[]): LockedRate | null {
   if (!lock.locked) return null
   const locked = subscriptions.filter((subscription) => subscription.priceLocked)
-  const tierOf = (subscription: LockSubscription): ScholarshipTier => subscription.tier ?? 'legacy'
+  const cheapest = (list: LockSubscription[]) => [...list].sort((a, b) => (a.price ?? 0) - (b.price ?? 0))[0]
+  const rateOf = (subscription: LockSubscription): LockedRate => ({ tier: subscription.tier ?? 'legacy', price: subscription.price ?? null })
   if (lock.reason === 'restart') {
-    const here = cheapestTier(locked.filter((subscription) => subscription.course === courseId).map(tierOf))
-    if (here) return here
+    const here = cheapest(locked.filter((subscription) => subscription.course === courseId))
+    if (here) return rateOf(here)
   }
-  const overall = cheapestTier(locked.map(tierOf))
-  return overall === 'coupon' ? 'current' : overall
+  const overall = cheapest(locked)
+  if (!overall) return null
+  const rate = rateOf(overall)
+  return rate.tier === 'coupon' ? { tier: 'current', price: null } : rate
 }
 
-export type TieredPriceLock = PriceLock & { tier: ScholarshipTier | null }
+/** The scholarship tier a locked learner keeps (see `lockedRate`), or null when there is no lock. */
+export function lockedTier(lock: PriceLock, courseId: number, subscriptions: LockSubscription[]): ScholarshipTier | null {
+  return lockedRate(lock, courseId, subscriptions)?.tier ?? null
+}
+
+export type TieredPriceLock = PriceLock & { tier: ScholarshipTier | null; price: number | null }
 
 /** Loads the learner's subscriptions and enrolments and applies the rules above. */
 export async function getPriceLock(payload: Payload, userId: number, courseId: number, now = Date.now()): Promise<TieredPriceLock> {
@@ -109,15 +124,16 @@ export async function getPriceLock(payload: Payload, userId: number, courseId: n
   const plans = planIds.length
     ? await payload.find({ collection: 'plans', where: { id: { in: planIds } }, limit: planIds.length, depth: 0, overrideAccess: true })
     : { docs: [] }
-  const tierByPlan = new Map<string, ScholarshipTier>()
-  for (const plan of plans.docs as unknown as Array<{ id: number | string; kind?: string | null; scholarshipTier?: string | null }>) {
+  const rateByPlan = new Map<string, { tier: ScholarshipTier; price: number }>()
+  for (const plan of plans.docs as unknown as Array<{ id: number | string; kind?: string | null; scholarshipTier?: string | null; price: number }>) {
     const tier = planTier(plan)
-    if (tier !== 'standard') tierByPlan.set(String(plan.id), tier)
+    if (tier !== 'standard') rateByPlan.set(String(plan.id), { tier, price: Number(plan.price) })
   }
   const lockSubscriptions: LockSubscription[] = subscriptions.docs.map((doc) => ({
     course: Number(relationId(doc.course)),
     priceLocked: Boolean((doc as { priceLocked?: boolean | null }).priceLocked),
-    tier: tierByPlan.get(String(relationId(doc.plan))) ?? null,
+    tier: rateByPlan.get(String(relationId(doc.plan)))?.tier ?? null,
+    price: rateByPlan.get(String(relationId(doc.plan)))?.price ?? null,
   }))
   const lock = resolvePriceLock(
     courseId,
@@ -125,7 +141,8 @@ export async function getPriceLock(payload: Payload, userId: number, courseId: n
     enrollments.docs.map((doc) => ({ course: Number(relationId(doc.course)), status: String(doc.status), completedAt: (doc as { completedAt?: string | null }).completedAt ?? null })),
     now,
   )
-  return { ...lock, tier: lockedTier(lock, courseId, lockSubscriptions) }
+  const rate = lockedRate(lock, courseId, lockSubscriptions)
+  return { ...lock, tier: rate?.tier ?? null, price: rate?.price ?? null }
 }
 
 /** True if the user has ever joined a programme on the Access Scholarship plan. */

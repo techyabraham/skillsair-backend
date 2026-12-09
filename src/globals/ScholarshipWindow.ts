@@ -1,5 +1,7 @@
 import type { GlobalConfig } from 'payload'
 import { STUDIO_GROUP } from '../admin/studio-config.js'
+import { assertSynced, syncScholarshipPlans } from '../lib/scholarship-plans.js'
+import { DEFAULT_SCHOLARSHIP_FEE, MAX_SCHOLARSHIP_FEE, MIN_SCHOLARSHIP_FEE, isValidScholarshipFee } from '../lib/pricing.js'
 
 export const ScholarshipWindow: GlobalConfig = {
   slug: 'scholarship-window',
@@ -7,6 +9,21 @@ export const ScholarshipWindow: GlobalConfig = {
   admin: {
     group: STUDIO_GROUP.admissions,
     // The warning that used to be the description is the amber callout in WindowStatusPanel.
+  },
+  hooks: {
+    // Saving sets the price up: a new Paystack plan for every programme at the fee, and the old
+    // plan switched off (learners on it keep it). It runs in this save's transaction, so if
+    // Paystack cannot set it up for every programme, nothing is saved and Studio says why.
+    // Tests that only need the window pass `context: { skipPlanSync: true }`.
+    afterChange: [
+      async ({ doc, req, context }) => {
+        if (context?.skipPlanSync) return doc
+        const fee = Number((doc as { scholarshipPrice?: unknown }).scholarshipPrice)
+        if (!isValidScholarshipFee(fee)) return doc
+        assertSynced(await syncScholarshipPlans(req.payload, { execute: true, fee, couponsEnabled: (doc as { couponsEnabled?: boolean }).couponsEnabled === true, req }))
+        return doc
+      },
+    ],
   },
   access: {
     // The window dates are public facts shown on the site; nothing here is sensitive.
@@ -20,6 +37,37 @@ export const ScholarshipWindow: GlobalConfig = {
       fields: [
         { name: 'isOpen', type: 'checkbox', defaultValue: false, label: 'Scholarship window is open' },
         { name: 'laptopsPerCohort', type: 'number', defaultValue: 2, min: 0 },
+      ],
+    },
+    {
+      type: 'row',
+      fields: [
+        {
+          name: 'scholarshipPrice',
+          type: 'number',
+          label: 'Scholarship fee per month (₦)',
+          defaultValue: DEFAULT_SCHOLARSHIP_FEE,
+          required: true,
+          min: MIN_SCHOLARSHIP_FEE,
+          max: MAX_SCHOLARSHIP_FEE,
+          admin: {
+            step: 100,
+            description:
+              'What new learners pay each month, in whole naira. 7.5% VAT and the Paystack fee are added on top at checkout (₦2,500 shows as ₦2,830). Saving a new fee sets up the new price for every programme. Learners who already joined keep the fee they joined on. Nothing changes for them.',
+          },
+          validate: (value: unknown) =>
+            isValidScholarshipFee(value) ? true : `Enter a whole number of naira between ₦${MIN_SCHOLARSHIP_FEE.toLocaleString('en-NG')} and ₦${MAX_SCHOLARSHIP_FEE.toLocaleString('en-NG')}`,
+        },
+        {
+          name: 'couponsEnabled',
+          type: 'checkbox',
+          defaultValue: false,
+          label: 'Coupons are on',
+          admin: {
+            description:
+              'The master switch. Off: no coupon code works, and no page or email mentions one. On: codes from Scholarship coupons work until they end or run out. You can turn this off at any time.',
+          },
+        },
       ],
     },
     {

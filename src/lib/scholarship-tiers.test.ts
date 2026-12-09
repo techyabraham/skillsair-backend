@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { planCharge, planChargesVat, planTier, oneOffCharge } from './scholarship-tiers.js'
-import { lockedTier, resolvePriceLock, type LockSubscription } from './price-lock.js'
+import { lockedRate, lockedTier, resolvePriceLock, type LockSubscription } from './price-lock.js'
 import { IMMEDIATE, lagosMidnight, resolveStart, startOptions } from './start-options.js'
 
 const day = 86_400_000
@@ -26,7 +26,8 @@ test('only the legacy plan is free of VAT, and its charge is the unchanged ₦2,
   assert.equal(oneOffCharge(100_000).total, 109_239)
 })
 
-const sub = (course: number, tier?: LockSubscription['tier']): LockSubscription => ({ course, priceLocked: true, tier })
+const PRICES = { legacy: 2000, current: 2500, coupon: 2000 } as const
+const sub = (course: number, tier?: LockSubscription['tier'], price?: number): LockSubscription => ({ course, priceLocked: true, tier, price: price ?? PRICES[tier ?? 'legacy'] })
 
 test('existing learners (no tier recorded) keep the ₦2,000 legacy tier on restart and next programme', () => {
   const restart = resolvePriceLock(5, [sub(5)], [{ course: 5, status: 'active' }], now)
@@ -49,6 +50,15 @@ test('a ₦3,000 learner keeps ₦3,000; a coupon learner keeps ₦2,500 on rest
 test('with several locked subscriptions the learner keeps the cheapest tier they joined on', () => {
   const subs = [sub(5, 'current'), sub(5, 'legacy')]
   assert.equal(lockedTier(resolvePriceLock(5, subs, [{ course: 5, status: 'active' }], now), 5, subs), 'legacy')
+})
+
+test('a learner locked at an older fee keeps that exact price, even after the fee changes', () => {
+  const subs = [sub(5, 'current', 2500)]
+  const lock = resolvePriceLock(5, subs, [{ course: 5, status: 'active' }], now)
+  assert.deepEqual(lockedRate(lock, 5, subs), { tier: 'current', price: 2500 })
+  // Cheapest price wins across several subscriptions, whatever the tier is called.
+  const mixed = [sub(5, 'current', 3000), sub(5, 'current', 2500)]
+  assert.deepEqual(lockedRate(resolvePriceLock(5, mixed, [{ course: 5, status: 'active' }], now), 5, mixed), { tier: 'current', price: 2500 })
 })
 
 test('no lock means no locked tier', () => {

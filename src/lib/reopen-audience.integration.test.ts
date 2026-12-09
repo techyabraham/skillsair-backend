@@ -52,11 +52,11 @@ test('reopened scholarship email: who gets it (real engine, live, fake Resend)',
     await payload.create({ collection: 'plans', data: { name: tier, course: courseId, price, interval: 'monthly', kind: 'scholarship', scholarshipTier: tier, paystackPlanCode: `PLN_${tier}_${uid}`, isActive: true } as any, overrideAccess: true })
   }
   const code = `REOPEN${uid}`
-  await payload.create({ collection: 'scholarship-coupons', data: { code, isActive: true, maxRedemptions: 100, startsAt: new Date(stamp - DAY).toISOString(), endsAt: new Date(stamp + 5 * DAY).toISOString() }, overrideAccess: true })
+  await payload.create({ collection: 'scholarship-coupons', data: { code, price: 2500, isActive: true, maxRedemptions: 100, startsAt: new Date(stamp - DAY).toISOString(), endsAt: new Date(stamp + 5 * DAY).toISOString() }, overrideAccess: true, context: { skipPlanSync: true } })
   // Other suites share this database; only this test's coupon may be live.
   await db.execute(sql`UPDATE scholarship_coupons SET is_active = false WHERE code <> ${code}`)
   // The owner has just reopened it: opens now, closes in 8 days.
-  await payload.updateGlobal({ slug: 'scholarship-window', data: { isOpen: true, opensAt: new Date(stamp - 10 * 60_000).toISOString(), closesAt: new Date(stamp + 8 * DAY).toISOString(), startOptions: [] } as any, overrideAccess: true })
+  await payload.updateGlobal({ slug: 'scholarship-window', data: { couponsEnabled: true, isOpen: true, opensAt: new Date(stamp - 10 * 60_000).toISOString(), closesAt: new Date(stamp + 8 * DAY).toISOString(), startOptions: [] } as any, overrideAccess: true, context: { skipPlanSync: true } })
 
   /* ---------- the audience ---------- */
   let n = 0
@@ -148,7 +148,7 @@ test('reopened scholarship email: who gets it (real engine, live, fake Resend)',
   })
 
   await t.test('with the coupon sold out, the email no longer mentions it', async () => {
-    await payload.update({ collection: 'scholarship-coupons', where: { code: { equals: code } }, data: { isActive: false }, overrideAccess: true })
+    await payload.update({ collection: 'scholarship-coupons', where: { code: { equals: code } }, data: { isActive: false }, overrideAccess: true, context: { skipPlanSync: true } })
     resetFeaturedCouponCache()
     const later = await lead('latecomer', {}, 20)
     await runLifecycle(payload, at(2, 10, 5))

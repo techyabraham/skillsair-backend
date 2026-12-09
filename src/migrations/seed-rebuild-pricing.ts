@@ -5,12 +5,12 @@
  * For every published, paid programme that has no standard fee yet:
  *   - standardPrice        = 100000 (one-off standard fee)
  *   - standardMonthlyPrice = 40000  (standard monthly fee)
- *   - price                = 3000   (Access Scholarship price per month, new learners)
+ *   - price                = 2500   (Access Scholarship price per month, new learners)
  * and, for every paid programme, the two monthly Paystack plans if they don't exist yet:
- *   - "Access Scholarship" plan: ₦3,000 a month (kind scholarship, tier current; only sold while a window is open)
+ *   - "Access Scholarship" plan: ₦2,500 a month (kind scholarship, tier current; only sold while a window is open)
  *   - "Standard monthly" plan:   ₦40,000 a month (kind standard)
  * Creating plans calls the Paystack API, so it needs PAYSTACK_SECRET_KEY and --execute. The
- * Paystack plan charges the price plus 7.5% VAT plus the Paystack fee (₦3,376 for ₦3,000; see scholarship-tiers.ts).
+ * Paystack plan charges the price plus 7.5% VAT plus the Paystack fee (₦2,830 for ₦2,500; see scholarship-tiers.ts).
  * and ticks `phoneFriendly` for titles matching Canva Design, Smartphone Videography, Mobile Graphics Design, Mobile Streaming,
  * Data Analysis or Product Management (the owner confirms or adjusts these in the admin).
  *
@@ -28,9 +28,9 @@ import { planCharge } from '../lib/scholarship-tiers.js'
 
 const STANDARD_PRICE = 100000
 const STANDARD_MONTHLY_PRICE = 40000
-// From the year-end cohort the scholarship is ₦3,000 a month for new learners (tier `current`). The ₦2,000
+// From the year-end cohort the scholarship is ₦2,500 (the fee is now set in Studio → Scholarship window) a month for new learners (tier `current`). The ₦2,000
 // `legacy` plan exists only for learners who joined before; the ₦2,500 coupon plan comes from seed:year-end-cohort.
-const SCHOLARSHIP_PRICE = 3000
+const SCHOLARSHIP_PRICE = 2500
 const PHONE_FRIENDLY_PATTERNS = [/canva/i, /smart\s?-?phone\s+videograph/i, /mobile\s+graphic/i, /mobile\s+stream/i, /data\s+analy/i, /product\s+manag/i]
 
 interface CourseRow {

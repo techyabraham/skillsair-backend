@@ -1,6 +1,7 @@
 import type { Payload } from 'payload'
 import { sql } from '@payloadcms/db-postgres'
 import { AppError } from '../types/index.js'
+import { areCouponsEnabled } from './pricing.js'
 import { logger } from './logger.js'
 
 /**
@@ -17,7 +18,7 @@ import { logger } from './logger.js'
  * Reserving takes a per-coupon lock inside a transaction, so 150 people clicking at once can
  * never take more than the limit.
  */
-export type CouponFailure = 'not_found' | 'inactive' | 'not_started' | 'ended' | 'sold_out' | 'already_used'
+export type CouponFailure = 'not_found' | 'inactive' | 'not_started' | 'ended' | 'sold_out' | 'already_used' | 'switched_off' | 'wrong_price'
 
 export const COUPON_MESSAGES: Record<CouponFailure, string> = {
   not_found: 'That code is not valid. Check it and try again.',
@@ -26,12 +27,16 @@ export const COUPON_MESSAGES: Record<CouponFailure, string> = {
   ended: 'That code has ended.',
   sold_out: 'All the coupon places have been taken.',
   already_used: 'You have already used that code.',
+  switched_off: 'Coupons are not running right now.',
+  wrong_price: 'That code is not valid for this price.',
 }
 
 export interface CouponInfo {
   id: number
   code: string
   endsAt: string
+  /** The monthly price this coupon gives, before VAT and the Paystack fee. */
+  price: number
   maxRedemptions: number
   /** Places still free right now (never below 0). */
   remaining: number
@@ -59,6 +64,7 @@ interface CouponRow {
   isActive?: boolean | null
   startsAt: string
   endsAt: string
+  price: number
   maxRedemptions: number
 }
 
@@ -97,6 +103,7 @@ async function livePlaces(executor: Executor, couponId: number, now: Date): Prom
  * price and the "places left" count; checkout re-checks and reserves in `reserveCoupon`.
  */
 export async function checkCoupon(payload: Payload, rawCode: unknown, userId?: number, now = Date.now()): Promise<CouponCheck> {
+  if (!(await areCouponsEnabled(payload))) return fail('switched_off')
   const code = normalizeCouponCode(rawCode)
   if (!code) return fail('not_found')
   const coupon = await findCoupon(payload, code)
@@ -112,7 +119,7 @@ export async function checkCoupon(payload: Payload, rawCode: unknown, userId?: n
   const remaining = Math.max(0, Number(coupon.maxRedemptions) - used)
   // A learner who is already holding a place can still finish paying even when the count has reached the limit.
   if (remaining === 0 && !(userId !== undefined && (await holdsPlace(executor, coupon.id, userId)))) return fail('sold_out')
-  return { ok: true, coupon: { id: coupon.id, code: coupon.code, endsAt: coupon.endsAt, maxRedemptions: Number(coupon.maxRedemptions), remaining } }
+  return { ok: true, coupon: { id: coupon.id, code: coupon.code, endsAt: coupon.endsAt, price: Number(coupon.price), maxRedemptions: Number(coupon.maxRedemptions), remaining } }
 }
 
 async function holdsPlace(executor: Executor, couponId: number, userId: number): Promise<boolean> {
@@ -132,9 +139,10 @@ export interface Reservation {
  */
 export async function reserveCoupon(
   payload: Payload,
-  input: { code: unknown; userId: number; planId: number; now?: number },
+  input: { code: unknown; userId: number; planId: number; planPrice: number; now?: number },
 ): Promise<Reservation> {
   const now = input.now ?? Date.now()
+  if (!(await areCouponsEnabled(payload))) throw new AppError('VALIDATION_ERROR', COUPON_MESSAGES.switched_off)
   const code = normalizeCouponCode(input.code)
   if (!code) throw new AppError('VALIDATION_ERROR', COUPON_MESSAGES.not_found)
   const coupon = await findCoupon(payload, code)
@@ -145,7 +153,7 @@ export async function reserveCoupon(
     // One lock per coupon: reservations for the same code are decided one at a time.
     await tx.execute(sql`SELECT pg_advisory_xact_lock(7001, ${coupon.id})`)
     const current = await tx.execute(sql`
-      SELECT is_active, starts_at, ends_at, max_redemptions FROM scholarship_coupons WHERE id = ${coupon.id}
+      SELECT is_active, starts_at, ends_at, price, max_redemptions FROM scholarship_coupons WHERE id = ${coupon.id}
     `)
     const row = current.rows[0]
     if (!row) throw new AppError('VALIDATION_ERROR', COUPON_MESSAGES.not_found)
@@ -154,6 +162,8 @@ export async function reserveCoupon(
       now,
     )
     if (windowFailure) throw new AppError('VALIDATION_ERROR', COUPON_MESSAGES[windowFailure])
+    // The code gives one price; it cannot be used on a plan at any other price.
+    if (Number(row.price) !== Number(input.planPrice)) throw new AppError('VALIDATION_ERROR', COUPON_MESSAGES.wrong_price)
 
     const mine = await tx.execute(sql`
       SELECT id, status FROM coupon_redemptions
@@ -248,6 +258,8 @@ let featuredCache: { at: number; value: FeaturedCoupon | null } | null = null
  * Cached for 30 seconds so an hourly email run does not repeat the lookup for every message.
  */
 export async function featuredCoupon(payload: Payload, now = Date.now()): Promise<FeaturedCoupon | null> {
+  // The master switch is read every time: turning coupons off must stop the emails at once, not after the cache.
+  if (!(await areCouponsEnabled(payload))) return null
   if (featuredCache && Math.abs(now - featuredCache.at) < 30_000) return featuredCache.value
   const iso = new Date(now).toISOString()
   const result = await payload.find({

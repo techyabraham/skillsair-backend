@@ -29,6 +29,8 @@ export interface WindowState {
   closesAt: number | null
   /** When the most recent window closed (null if none has closed yet). */
   lastClosedAt: number | null
+  /** The scholarship fee set in Studio (₦ a month, before VAT). Optional so older fixtures still type-check. */
+  fee?: number
 }
 
 export interface SnapshotOrder {

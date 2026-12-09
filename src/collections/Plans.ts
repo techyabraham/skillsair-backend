@@ -48,14 +48,14 @@ export const Plans: CollectionConfig = {
       type: 'select',
       label: 'Scholarship tier',
       options: [
-        { label: '₦2,000 legacy: only learners who joined before the year-end cohort', value: 'legacy' },
-        { label: '₦3,000 current: new learners while a window is open', value: 'current' },
-        { label: '₦2,500 coupon: only with a valid year-end coupon', value: 'coupon' },
+        { label: 'Legacy (₦2,000): only learners who joined before the year-end cohort', value: 'legacy' },
+        { label: 'Current: new learners while a window is open, at the fee set in Scholarship window', value: 'current' },
+        { label: 'Coupon: only with a valid coupon, at that coupon\'s price', value: 'coupon' },
       ],
       admin: {
         condition: (data) => data?.kind === 'scholarship',
         description:
-          'Decides who may start this plan. Legacy is never sold to new learners and carries no VAT. Current and coupon plans carry 7.5% VAT. Each programme should have one active plan of each tier.',
+          'Decides who may start this plan. Legacy is never sold to new learners and carries no VAT. Current and coupon plans carry 7.5% VAT. Each programme has one active current plan: saving a new fee in Scholarship window creates it and switches the old one off. You normally never need to edit plans by hand.',
       },
       validate: (value: unknown, { siblingData }: { siblingData: Record<string, unknown> }) => {
         if (siblingData?.kind === 'scholarship' && !value) return 'Choose the scholarship tier for this plan'
@@ -72,9 +72,10 @@ export const Plans: CollectionConfig = {
   ],
   hooks: {
     // One active plan per programme and scholarship tier, so "the current plan" is never ambiguous.
+    // Coupon plans are one per price instead, because each coupon carries its own price.
     beforeChange: [
       async ({ data, originalDoc, req, operation }) => {
-        const next = { ...(originalDoc ?? {}), ...data } as { id?: number; kind?: string; scholarshipTier?: string; course?: unknown; isActive?: boolean | null; interval?: string }
+        const next = { ...(originalDoc ?? {}), ...data } as { id?: number; kind?: string; scholarshipTier?: string; course?: unknown; isActive?: boolean | null; interval?: string; price?: number }
         if (next.kind !== 'scholarship' || !next.scholarshipTier || next.isActive === false) return data
         const courseId = typeof next.course === 'object' && next.course !== null ? (next.course as { id: number }).id : next.course
         const clash = await req.payload.find({
@@ -86,6 +87,7 @@ export const Plans: CollectionConfig = {
               { scholarshipTier: { equals: next.scholarshipTier } },
               { interval: { equals: next.interval ?? 'monthly' } },
               { isActive: { equals: true } },
+              ...(next.scholarshipTier === 'coupon' ? [{ price: { equals: next.price } }] : []),
               ...(operation === 'update' && originalDoc?.id ? [{ id: { not_equals: originalDoc.id } }] : []),
             ],
           },
@@ -94,7 +96,7 @@ export const Plans: CollectionConfig = {
           overrideAccess: true,
           req,
         })
-        if (clash.totalDocs) throw new Error(`This programme already has an active ${next.scholarshipTier} scholarship plan. Switch the other one off first.`)
+        if (clash.totalDocs) throw new Error(`This programme already has an active ${next.scholarshipTier} scholarship plan${next.scholarshipTier === 'coupon' ? ' at that price' : ''}. Switch the other one off first.`)
         return data
       },
     ],

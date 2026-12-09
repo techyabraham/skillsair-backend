@@ -1,6 +1,6 @@
 import type { Payload } from 'payload'
 import { logger } from './logger.js'
-import { CURRENT_SCHOLARSHIP_PRICE } from './scholarship-tiers.js'
+import { getScholarshipFee } from './pricing.js'
 import { claimIdempotencyKey } from './redis.js'
 import {
   appendLog,
@@ -173,8 +173,9 @@ const WINDOW_OPEN_TEMPLATE_PRICE: number = 2000
 export async function notifyWaitlist(payload: Payload): Promise<number> {
   const window = await currentWindowContext(payload)
   if (!window.open) return 0
-  if (WINDOW_OPEN_TEMPLATE_PRICE !== CURRENT_SCHOLARSHIP_PRICE) {
-    logger.warn({ templatePrice: WINDOW_OPEN_TEMPLATE_PRICE, currentPrice: CURRENT_SCHOLARSHIP_PRICE }, 'whatsapp_window_open_skipped_template_price_is_stale')
+  const currentFee = await getScholarshipFee(payload)
+  if (WINDOW_OPEN_TEMPLATE_PRICE !== currentFee) {
+    logger.warn({ templatePrice: WINDOW_OPEN_TEMPLATE_PRICE, currentPrice: currentFee }, 'whatsapp_window_open_skipped_template_price_is_stale')
     return 0
   }
   if (!(await claimIdempotencyKey(`window-open:${window.key}`, 180 * 24 * 60 * 60))) return 0
