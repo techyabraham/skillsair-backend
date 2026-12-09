@@ -53,7 +53,7 @@ export interface Offer {
   billing: 'monthly' | 'once'
   /** The scholarship plan this learner can start (null if there is none for them yet). */
   scholarshipPlanId: number | null
-  /** Which scholarship price that plan is: legacy ₦2,000 (locked), current ₦3,000 or the ₦2,500 coupon. */
+  /** Which scholarship price that plan is: legacy ₦2,000 (locked), current (the fee set in Studio) or a coupon's price. */
   tier: ScholarshipTier | null
   /** What they pay each month on the scholarship plan, with VAT and the Paystack fee shown separately. */
   monthlyCharge: PriceBreakdown | null
@@ -68,6 +68,8 @@ export interface Offer {
   /** Standard monthly plan (₦40,000/month), offered when no window is open. */
   standardPlanId: number | null
   windowOpen: boolean
+  /** The coupon master switch in Studio. When false the site hides the coupon box and codes are refused. */
+  couponsEnabled: boolean
   closesAt: string | null
   /** The learner keeps ₦2,000 a month regardless of the window (see price-lock.ts). */
   priceLocked: boolean
@@ -125,11 +127,12 @@ interface PlanRow {
 
 const breakdown = (charge: Charge): PriceBreakdown => ({ price: charge.price, vat: charge.vat, vatRate: charge.vatRate, fee: charge.fee, total: charge.total })
 
-async function coursePlans(payload: Payload, courseId: number): Promise<PlanRow[]> {
+/** The programme's monthly plans: the ones on sale, or (for a learner locked to an older fee) every one, including plans the owner has switched off. */
+async function coursePlans(payload: Payload, courseId: number, options: { includeInactive?: boolean } = {}): Promise<PlanRow[]> {
   const result = await payload.find({
     collection: 'plans',
-    where: { and: [{ course: { equals: courseId } }, { isActive: { equals: true } }, { interval: { equals: 'monthly' } }] },
-    limit: 20,
+    where: { and: [{ course: { equals: courseId } }, ...(options.includeInactive ? [] : [{ isActive: { equals: true } }]), { interval: { equals: 'monthly' } }] },
+    limit: 100,
     depth: 0,
     overrideAccess: true,
   })
@@ -139,9 +142,9 @@ async function coursePlans(payload: Payload, courseId: number): Promise<PlanRow[
 /**
  * What this person is offered. The server decides which scholarship plan applies:
  *
- *  - a learner with a locked rate sees the plan of the tier they joined on (₦2,000 for everyone
- *    who joined before the year-end cohort), even with the window closed;
- *  - otherwise, with the window open, a valid coupon shows the ₦2,500 plan and no coupon shows the ₦3,000 plan;
+ *  - a learner with a locked rate sees the plan they joined on, at the price they joined at (₦2,000 for
+ *    everyone who joined before the year-end cohort), even with the window closed and even if the fee has changed;
+ *  - otherwise, with the window open, a valid coupon (while coupons are on) shows the coupon's plan and no coupon shows the plan at the fee set in Studio;
  *  - with the window closed they see the standard fee.
  *
  * `userId` (when known) lets a locked rate apply. `couponCode` is whatever the learner typed or
@@ -166,14 +169,21 @@ export async function buildOffer(payload: Payload, course: OfferCourseDoc, userI
   const typed = options.couponCode
   const hasCode = typeof typed === 'string' && typed.trim() !== ''
   if (lock.locked) {
-    scholarshipPlan = lock.tier ? planOfTier(lock.tier) : undefined
+    // The exact price they joined on (the owner may have changed the fee since, and switched that plan off).
+    // With no price on record (a coupon learner's next programme), it is the plan on sale for their tier.
+    scholarshipPlan = lock.tier
+      ? lock.price !== null
+        ? (await coursePlans(payload, course.id, { includeInactive: true })).find((plan) => plan.kind === 'scholarship' && planTier(plan) === lock.tier && Number(plan.price) === lock.price)
+        : planOfTier(lock.tier)
+      : undefined
     if (hasCode) coupon = { code: normalizeCouponCode(typed) ?? String(typed).slice(0, 32), applied: false, message: 'You already have a locked rate for this programme, so no coupon is needed.', remaining: null, endsAt: null }
   } else if (open) {
     scholarshipPlan = planOfTier('current')
     if (hasCode) {
       const checked = await checkCoupon(payload, typed, userId, now)
       const code = normalizeCouponCode(typed) ?? String(typed).trim().slice(0, 32)
-      const couponPlan = planOfTier('coupon')
+      // The coupon plan is the one at the coupon's own price.
+      const couponPlan = checked.ok ? scholarshipPlans.find((plan) => planTier(plan) === 'coupon' && Number(plan.price) === checked.coupon.price) : undefined
       if (checked.ok && couponPlan) {
         scholarshipPlan = couponPlan
         coupon = { code: checked.coupon.code, applied: true, message: null, remaining: checked.coupon.remaining, endsAt: checked.coupon.endsAt }
@@ -209,6 +219,7 @@ export async function buildOffer(payload: Payload, course: OfferCourseDoc, userI
     startOptions: await loadStartOptions(payload, now),
     standardPlanId: standardPlan?.id ?? null,
     windowOpen: open,
+    couponsEnabled: window.couponsEnabled === true,
     closesAt: open ? window.closesAt ?? null : null,
     priceLocked: lock.locked && scholarshipOn,
     priceLockReason: lock.locked && scholarshipOn ? lock.reason : null,

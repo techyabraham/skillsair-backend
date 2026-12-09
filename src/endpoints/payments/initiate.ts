@@ -112,7 +112,9 @@ async function handler(req: PayloadRequest): Promise<Response> {
     const plan = (await payload
       .findByID({ collection: 'plans', id: body.planId, depth: 0 })
       .catch(() => null)) as unknown as PlanDoc | null
-    if (!plan || !plan.isActive) {
+    // A scholarship plan the owner has switched off (the fee changed) is still open to the learners locked to it;
+    // the access guard below decides, and refuses everyone else.
+    if (!plan || (!plan.isActive && plan.kind !== 'scholarship')) {
       throw new AppError('NOT_FOUND', 'Plan not found')
     }
     await assertCanStartPlan(payload, plan, user.id)

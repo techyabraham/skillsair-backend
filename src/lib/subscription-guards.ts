@@ -9,40 +9,64 @@ import { relationId } from './leads.js'
 /**
  * Who may start which plan (the server decides; the browser only names a plan):
  *
- * - A learner with a locked rate (see price-lock.ts) can start only the plan of the tier they
- *   joined on: ₦2,000 legacy learners get the ₦2,000 plan, and never anything else.
- * - Everyone else needs an open scholarship window. They get the ₦3,000 `current` plan, or the
- *   ₦2,500 `coupon` plan with a valid coupon (the caller reserves the coupon place).
+ * - A learner with a locked rate (see price-lock.ts) can start only the plan of the tier and price
+ *   they joined on: ₦2,000 legacy learners get the ₦2,000 plan, and never anything else.
+ * - Everyone else needs an open scholarship window. They get the active `current` plan (at the fee
+ *   the owner set), or the `coupon` plan with a valid coupon while coupons are on (the caller
+ *   reserves the coupon place). A plan the owner has switched off cannot be bought by them.
  * - The `legacy` plan is never sold to a learner without that lock, window open or not.
  * - Standard plans have no restriction here.
  */
 export type PlanAccess = { allowed: true; viaLock: boolean; tier: PlanTier } | { allowed: false; message: string }
 
 export const WINDOW_CLOSED_MESSAGE = 'The Access Scholarship window has closed. The standard fee applies until the next window opens.'
+export const PRICE_NO_LONGER_AVAILABLE_MESSAGE = 'That price is no longer available. Your offer shows the current price.'
 
-export function decidePlanAccess(input: { tier: PlanTier; windowOpen: boolean; lock: { locked: boolean; tier: ScholarshipTier | null } }): PlanAccess {
+/** The facts about the plan being bought that the decision needs. A plan that is switched off can only be bought by the learner whose locked rate it is. */
+export interface PlanFacts {
+  price?: number | null
+  isActive?: boolean | null
+}
+
+export function decidePlanAccess(input: {
+  tier: PlanTier
+  windowOpen: boolean
+  lock: { locked: boolean; tier: ScholarshipTier | null; price?: number | null }
+  plan?: PlanFacts
+}): PlanAccess {
   const { tier, windowOpen, lock } = input
+  const plan = input.plan ?? {}
   if (tier === 'standard') return { allowed: true, viaLock: false, tier }
   if (lock.locked) {
-    if (lock.tier === tier) return { allowed: true, viaLock: true, tier }
-    return { allowed: false, message: 'You have a locked rate for this programme. Use the plan shown on your offer.' }
+    if (lock.tier !== tier) return { allowed: false, message: 'You have a locked rate for this programme. Use the plan shown on your offer.' }
+    // The exact price they joined on, even if the owner has since changed the fee (and switched that plan off).
+    if (lock.price !== null && lock.price !== undefined) {
+      if (Number(plan.price) !== Number(lock.price)) return { allowed: false, message: 'You have a locked rate for this programme. Use the plan shown on your offer.' }
+      return { allowed: true, viaLock: true, tier }
+    }
+    if (plan.isActive === false) return { allowed: false, message: PRICE_NO_LONGER_AVAILABLE_MESSAGE }
+    return { allowed: true, viaLock: true, tier }
   }
   if (tier === 'legacy') return { allowed: false, message: 'That plan is no longer available. Your offer shows the current price.' }
   if (!windowOpen) return { allowed: false, message: WINDOW_CLOSED_MESSAGE }
+  // After the owner changes the fee, the old plan is switched off. Nobody new can buy it, even by sending its id.
+  if (plan.isActive === false) return { allowed: false, message: PRICE_NO_LONGER_AVAILABLE_MESSAGE }
   return { allowed: true, viaLock: false, tier }
 }
 
-export async function planAccess(payload: Payload, plan: { kind?: string | null; scholarshipTier?: string | null; course?: unknown }, userId: number, now = Date.now()): Promise<PlanAccess> {
+type GuardedPlan = { kind?: string | null; scholarshipTier?: string | null; course?: unknown; price?: number | null; isActive?: boolean | null }
+
+export async function planAccess(payload: Payload, plan: GuardedPlan, userId: number, now = Date.now()): Promise<PlanAccess> {
   const tier = planTier(plan)
   if (tier === 'standard') return { allowed: true, viaLock: false, tier }
   const windowOpen = windowIsOpen(await getScholarshipWindow(payload), now)
   const courseId = Number(relationId(plan.course))
-  const lock = courseId ? await getPriceLock(payload, userId, courseId, now) : { locked: false, tier: null }
-  return decidePlanAccess({ tier, windowOpen, lock })
+  const lock = courseId ? await getPriceLock(payload, userId, courseId, now) : { locked: false, tier: null, price: null }
+  return decidePlanAccess({ tier, windowOpen, lock, plan: { price: plan.price, isActive: plan.isActive } })
 }
 
 /** Throws unless this learner may start this plan. */
-export async function assertCanStartPlan(payload: Payload, plan: { kind?: string | null; scholarshipTier?: string | null; course?: unknown }, userId: number): Promise<PlanAccess & { allowed: true }> {
+export async function assertCanStartPlan(payload: Payload, plan: GuardedPlan, userId: number): Promise<PlanAccess & { allowed: true }> {
   const access = await planAccess(payload, plan, userId)
   if (!access.allowed) throw new AppError('VALIDATION_ERROR', access.message)
   return access

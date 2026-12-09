@@ -7,8 +7,8 @@ The same file lives in both repositories (`skillsair-backend/docs/` and `skillsa
 | Who | Monthly price | VAT | What they pay on Paystack |
 |---|---|---|---|
 | Learners who joined before this cohort ("legacy") | ₦2,000 | none | **₦2,031**, exactly as today |
-| New learners, window open ("current") | ₦3,000 | 7.5% = ₦225 | **₦3,376** (VAT ₦225 + Paystack fee ₦151) |
-| Year-end coupon, first 100 learners ("coupon") | ₦2,500 | 7.5% = ₦187.50 | **₦2,830** (VAT ₦187.50 + Paystack fee ₦142.50) |
+| New learners, window open ("current") | **₦2,500** (the fee: you set it in Studio) | 7.5% = ₦187.50 | **₦2,830** (VAT ₦187.50 + Paystack fee ₦142.50) |
+| Optional limited coupon ("coupon"), off by default | whatever price you give the coupon | 7.5% | price + VAT + Paystack fee (off until you switch coupons on) |
 | Standard fee, once | ₦100,000 | 7.5% = ₦7,500 | ₦109,239 |
 | Standard fee, monthly | ₦40,000 | 7.5% = ₦3,000 | ₦43,757 |
 
@@ -17,6 +17,16 @@ The Paystack fee is worked out on price + VAT, so SkillsAir still receives price
 Learners also choose **when to start**: Immediately, January, February or March. They pay when they enrol (which secures their price, and the coupon place) and the programme opens on the date they chose.
 
 **Start now, any time.** A learner who chose a later date (say March) can open the programme earlier, today or in between, with the "Start my programme now" action (`POST /subscriptions/start-now`, body `{ "subscriptionId": "<id>" }`). Only the owner of the subscription can do it, only while it is active and not yet started, and only once (a second call changes nothing). What moves with it: access opens now; the month they paid for runs from today (30 days, same length of access), so the next payment falls a month from today; for card learners the Paystack monthly schedule is switched off and set up again for the new date (if Paystack cannot switch the old one off, nothing changes and they can retry; if setting up the new one hiccups, the billing job retries it); the 12-week guided plan starts today (Monday if today is a weekend). The price they locked at checkout never changes. For a later start, the guided plan is anchored to the opening day, not the payment day.
+
+## Setting the fee and the coupon switch (Studio → Scholarship window)
+
+- **Scholarship fee (₦ a month, before VAT):** type the number and Save. The default is ₦2,500 (₦2,830 on Paystack with VAT and the Paystack fee). It must be a whole number between ₦500 and ₦50,000.
+- **What Save does:** for every published programme it creates a new Paystack plan at the new fee and switches the old plan off. This happens inside the save: if Paystack cannot create a plan for every programme, nothing is saved and Studio tells you which programme failed. Just Save again later. Saving a fee that is already set creates nothing.
+- **Existing learners are not affected.** Everyone who joined at ₦2,000 keeps ₦2,000. Everyone who joined at ₦2,500 keeps ₦2,500 if you later change the fee to ₦3,000: their subscription, their renewals and their locked rate all stay on the old plan, which is switched off for sale but never deleted. A new learner cannot buy the old plan even by guessing its id.
+- **A new programme** has no plan at the fee until you press Save on Scholarship window again (or run `npm run seed:year-end-cohort -- --execute`). Learners locked to an older fee only get that price on programmes that have a plan at that price.
+- **Coupons are on:** the master switch, **off by default**. While it is off the site hides the coupon box, codes are refused ("Coupons are not running right now."), no coupon is promoted in emails or banners, and no coupon plans are created. Switching it on (and Save) creates a plan for each live coupon's price. Your coupons are kept either way.
+- **Each coupon has its own price** (Studio → Scholarship coupons → *Price*). A code only works on the plan at its own price.
+- The window's open/close dates and start dates work as before. The window must still be open for new learners to enrol.
 
 ## How the ₦2,000 promise is kept
 
@@ -29,9 +39,9 @@ Learners also choose **when to start**: Immediately, January, February or March.
 
 1. **No VAT on the ₦2,000 legacy rate**, including when those learners restart. You asked both for VAT "on every enrolment" and for existing users to stay at ₦2,000; I kept the ₦2,000 promise. To charge VAT on legacy restarts it would need new Paystack plans, because Paystack plan amounts are fixed.
 2. **Standard-fee payments now carry VAT**, including month-by-month renewals of existing standard learners. Existing standard *card* subscriptions keep the amount they signed up at (Paystack is told not to change them).
-3. **Coupon learners keep ₦2,500 only for the programme they bought** (restart). Their next programme within 3 days is ₦3,000.
+3. **Coupon learners keep their coupon price only for the programme they bought** (restart). Their next programme within 3 days is at the regular fee.
 4. **One coupon use per learner.** A place is held for 45 minutes while they pay (`COUPON_RESERVATION_MINUTES`), then released. A payment that arrives after the hold expired is still honoured, so the count can pass 100 by a few in that rare case.
-5. **The coupon only works while the scholarship window is open** (a coupon cannot sell the scholarship when it is closed).
+5. **The coupon only works while the scholarship window is open and Coupons are on** (a coupon cannot sell the scholarship when it is closed).
 6. **Start dates** default to midnight, 1 January / 1 February / 1 March 2027, Lagos time. Change them in Studio → Scholarship window → *Start dates learners can choose*.
 7. **Pay now, start later.** The first paid month runs from the start date. Learners who pay by card are charged now as a plain card payment, and Paystack's monthly billing is set up to begin one month after the start date. Bank transfer and OPay learners simply pay month by month as usual. A learner who pays after the date they chose starts immediately.
 8. Until they start, learners see "Your programme opens on …" instead of the course, get no "start learning" nudges, and the WhatsApp welcome is held back. Their free bonus courses are available from the day they pay.
@@ -44,9 +54,9 @@ Do the backend first, the frontend second. Use a quiet moment; steps 3 and 4 are
 2. **Deploy the backend** and run `npm run migrate`. It applies `20261202_090000_year_end_cohort` (adds the tier, start date, coupons and start options; backfills `legacy`). Check:
    `select name, kind, scholarship_tier from plans;` shows your existing ₦2,000 plans as `legacy`.
 3. **Update the standard Paystack plans for VAT:** `npm run paystack:plan-fees` (dry run), then `npm run paystack:plan-fees -- --execute`. The ₦2,000 plans must report as already correct (₦2,031). *Until this runs, card checkout for standard plans shows "Paystack plan does not match".*
-4. **Create the new plans and the coupon:** `npm run seed:year-end-cohort` (dry run, read it), then `npm run seed:year-end-cohort -- --execute`. Options: `--code START2500 --places 100 --ends 2026-12-31T23:59:00+01:00`. It also raises each programme's scholarship price to ₦3,000.
+4. **Create the plans:** `npm run seed:year-end-cohort` (dry run, read it), then `npm run seed:year-end-cohort -- --execute` (or just Save Scholarship window in Studio, which does the same). It uses the fee in Studio (₦2,500 by default; `--fee 3000` to set another). It also sets each programme's scholarship price to the fee. There is **no default coupon**; to create one: `--code SOMECODE --coupon-price 2000 --places 100 --ends 2026-12-31T23:59:00+01:00`, then tick **Coupons are on** in Studio when you want it live.
 5. **Deploy the frontend.**
-6. **In Studio → Scholarship window:** open the window, **set "Opens at" to now** (the reopening email is only sent to people who applied *before* that moment, so a stale date means nobody gets it), and set a new closing date and cohort label. Set the start dates if you do not want the defaults. Check Studio → Scholarship coupons shows `START2500` with the right dates.
+6. **In Studio → Scholarship window:** open the window, **set "Opens at" to now** (the reopening email is only sent to people who applied *before* that moment, so a stale date means nobody gets it), and set a new closing date and cohort label. Set the start dates if you do not want the defaults. If you want a coupon, check Studio → Scholarship coupons shows it with the right price and dates, and tick **Coupons are on**.
 7. **Do the Paystack test-mode checks below before announcing anything.**
 
 Rollback: redeploy the previous backend and frontend, then `npm run migrate:down` to remove the new tables and columns. Your existing ₦2,000 plans and subscriptions are never modified by this release, so they are unaffected either way.
@@ -56,7 +66,7 @@ Rollback: redeploy the previous backend and frontend, then `npm run migrate:down
 All of this was tested against a real database with a faked Paystack. Two Paystack behaviours I am relying on need confirming against Paystack itself, with test keys:
 
 1. A card learner who chooses a later start: complete a test payment with `startMonth` set, then confirm in the Paystack dashboard that a **subscription was created with its first charge on the date one month after the start date**, and that the saved card was accepted. (If Paystack rejects the date, the order job logs `deferred_billing_schedule_failed` every 5 minutes and the learner has paid but will not be billed automatically. Watch for it.)
-2. A normal card checkout on the ₦3,000 and ₦2,500 plans: the amount on Paystack's page must equal the totals in the table above.
+2. A normal card checkout on the current plan: the amount on Paystack's page must equal the totals in the table above (₦2,830 at ₦2,500).
 
 ## Needs your action
 
@@ -96,13 +106,13 @@ Before you open the window, set it to open and run `npm run lifecycle:dry-run --
 
 ## Running it
 
-- Share a coupon link: `https://skillsair.com/apply/offer?programme=<slug>&coupon=START2500`.
-- Switch a coupon off instantly: untick *Active* in Studio → Scholarship coupons.
-- Places used: `select status, count(*) from coupon_redemptions r join scholarship_coupons c on c.id = r.coupon_id where c.code = 'START2500' group by 1;`
+- Share a coupon link: `https://skillsair.com/apply/offer?programme=<slug>&coupon=<CODE>` (only while coupons are on).
+- Switch all coupons off instantly: untick **Coupons are on** in Studio → Scholarship window. To stop just one: untick *Active* on it in Studio → Scholarship coupons.
+- Places used: `select status, count(*) from coupon_redemptions r join scholarship_coupons c on c.id = r.coupon_id where c.code = '<CODE>' group by 1;`
 - Never extend a sold-out or ended coupon quietly; create a new one with its own code and dates.
 - Logs worth watching: `deferred_billing_schedule_failed`, `coupon_paid_after_hold_expired`, `whatsapp_window_open_skipped_template_price_is_stale`.
 
 ## Tests
 
-- `npm test`: 101 unit tests (pricing, tiers, locks, access, lifecycle, emails, WhatsApp guards).
-- `npm run test:integration`: needs a throwaway Postgres with `npx payload migrate` applied, plus Redis. Includes 150 people racing for 100 coupon places, 23 end-to-end scenarios (checkout, later starts, and "start now"), and 8 scenarios that run the real lifecycle engine to show exactly who gets the reopening email and when (every row of the price table, the locked ₦2,000 rate, later starts by card and by transfer, retries, and rollbacks). It runs in production mode so the schema comes only from the migrations. These scripts can exit 0 even when a check fails: look for `not ok` in the output (`... | grep -c 'not ok'` must print 0).
+- `npm test`: the unit tests (pricing, tiers, locks, access, lifecycle, emails, WhatsApp guards).
+- `npm run test:integration`: needs a throwaway Postgres with `npx payload migrate` applied, plus Redis. Includes 150 people racing for 100 coupon places, the end-to-end scenarios (checkout, later starts, and "start now"), and 8 scenarios that run the real lifecycle engine to show exactly who gets the reopening email and when (every row of the price table, the locked ₦2,000 rate, later starts by card and by transfer, retries, and rollbacks). It runs in production mode so the schema comes only from the migrations. These scripts can exit 0 even when a check fails: look for `not ok` in the output (`... | grep -c 'not ok'` must print 0).

@@ -23,14 +23,14 @@ export const SCENARIOS: Scenario[] = [
   { id: 'no-exam', label: 'No exam', data: { hasFinalExam: false } },
   { id: 'needs-laptop', label: 'Needs a laptop', data: { phoneFriendly: false } },
   { id: 'with-quote', label: 'With learner quote', data: { proof: { text: 'Sample quote.', attribution: 'Ada, Data Analysis graduate' } } },
-  // Year-end cohort: new learners pay ₦3,000 a month plus 7.5% VAT and the Paystack fee (₦3,376 in all).
-  { id: 'vat-plan', label: 'Year-end cohort rate (₦3,000 plus VAT)', data: { price: 3000, vatApplies: true, monthlyTotal: 3376 } },
+  // Year-end cohort: new learners pay ₦2,500 a month plus 7.5% VAT and the Paystack fee (₦2,830 in all).
+  { id: 'vat-plan', label: 'Year-end cohort rate (₦2,500 plus VAT)', data: { price: 2500, vatApplies: true, monthlyTotal: 2830 } },
   {
     id: 'coupon',
     label: 'Year-end coupon available',
-    data: { price: 3000, vatApplies: true, monthlyTotal: 3376, coupon: { code: 'YEAREND100', price: 2500, places: 100, endsOn: '31 December' } },
+    data: { price: 2500, vatApplies: true, monthlyTotal: 2830, coupon: { code: 'YEAREND100', price: 2000, places: 100, endsOn: '31 December' } },
   },
-  { id: 'later-start', label: 'Chose a later start', data: { price: 3000, vatApplies: true, monthlyTotal: 3376, startsOn: 'Friday 1 January 2027' } },
+  { id: 'later-start', label: 'Chose a later start', data: { price: 2500, vatApplies: true, monthlyTotal: 2830, startsOn: 'Friday 1 January 2027' } },
 ]
 
 /** The honesty-test variants: the first eight scenarios plus the year-end cohort ones. */

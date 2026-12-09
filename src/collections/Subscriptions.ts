@@ -58,7 +58,7 @@ export const Subscriptions: CollectionConfig = {
       name: 'priceLocked',
       type: 'checkbox',
       defaultValue: false,
-      admin: { description: 'Joined on an Access Scholarship plan: the learner keeps that plan’s rate (₦2,000, ₦3,000 or the ₦2,500 coupon rate) for this programme. See Plan → Scholarship tier.' },
+      admin: { description: 'Joined on an Access Scholarship plan: the learner keeps that plan’s rate (₦2,000, or whatever the fee was when they joined, or a coupon rate) for this programme. See Plan → Scholarship tier.' },
     },
     {
       name: 'billing',

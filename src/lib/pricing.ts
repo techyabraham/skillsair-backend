@@ -9,6 +9,20 @@ export interface ScholarshipWindowState {
   cohortStartsAt?: string | null
   cohortEndsAt?: string | null
   laptopsPerCohort?: number | null
+  /** The monthly scholarship fee new learners pay, before VAT and the Paystack fee. Set in Studio. */
+  scholarshipPrice?: number | null
+  /** The master switch for coupons. Off: no code works and nothing mentions one. */
+  couponsEnabled?: boolean | null
+}
+
+/** What new learners pay each month (before VAT and the Paystack fee) when nobody has set it in Studio. */
+export const DEFAULT_SCHOLARSHIP_FEE = 2500
+export const MIN_SCHOLARSHIP_FEE = 500
+export const MAX_SCHOLARSHIP_FEE = 50_000
+
+/** A usable fee: a whole number of naira inside the allowed range. */
+export function isValidScholarshipFee(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= MIN_SCHOLARSHIP_FEE && value <= MAX_SCHOLARSHIP_FEE
 }
 
 /** A window is open only when it is switched on, has started, and its closing time is still ahead. */
@@ -57,4 +71,15 @@ export async function getScholarshipWindow(payload: Payload): Promise<Scholarshi
     .findGlobal({ slug: 'scholarship-window', depth: 0, overrideAccess: true })
     .catch(() => null)
   return (doc ?? {}) as ScholarshipWindowState
+}
+
+/** The monthly scholarship fee for new learners: what the owner set in Studio, else ₦2,500. */
+export async function getScholarshipFee(payload: Payload): Promise<number> {
+  const value = Number((await getScholarshipWindow(payload)).scholarshipPrice)
+  return isValidScholarshipFee(value) ? value : DEFAULT_SCHOLARSHIP_FEE
+}
+
+/** Are coupons switched on? Off by default: nothing in checkout, pages or emails mentions a coupon unless the owner turns them on. */
+export async function areCouponsEnabled(payload: Payload): Promise<boolean> {
+  return (await getScholarshipWindow(payload)).couponsEnabled === true
 }

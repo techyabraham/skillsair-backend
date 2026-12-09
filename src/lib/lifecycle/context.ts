@@ -1,9 +1,9 @@
 import type { Payload } from 'payload'
+import { DEFAULT_SCHOLARSHIP_FEE } from '../pricing.js'
 import { relationId, findLeadForUser, formatLagosDate, type LeadDoc } from '../leads.js'
 import { getScholarshipWindow, windowIsOpen, certificatePrice } from '../pricing.js'
 import { accessGraceDays, stopBillingOnComplete } from '../billing.js'
 import { hasPriceLock, nextProgrammeLockDays } from '../price-lock.js'
-import { CURRENT_SCHOLARSHIP_PRICE } from '../scholarship-tiers.js'
 import { featuredCoupon } from '../coupons.js'
 
 /** "a", "a or b", "a, b or c". */
@@ -152,6 +152,7 @@ export async function loadWindow(payload: Payload, now = Date.now()): Promise<Wi
     opensAt: open ? ms(window.opensAt) : null,
     closesAt: open ? closesAt : null,
     lastClosedAt: !open && closesAt !== null && closesAt <= now ? closesAt : null,
+    fee: window.scholarshipPrice ?? undefined,
   }
 }
 
@@ -471,7 +472,7 @@ export async function buildMessageData(payload: Payload, person: LoadedPerson, s
     closesDay: window.closesAt !== null ? lagosDate(window.closesAt, { weekday: 'long', day: 'numeric', month: 'long' }) : '',
     closesAt: window.closesAt !== null ? new Date(window.closesAt).toISOString() : null,
     priceLocked: Boolean(offer?.priceLocked),
-    price: offer?.price ?? CURRENT_SCHOLARSHIP_PRICE,
+    price: offer?.price ?? window.fee ?? DEFAULT_SCHOLARSHIP_FEE,
     vatApplies: Boolean(offer?.monthlyCharge && offer.monthlyCharge.vat > 0),
     monthlyTotal: offer?.monthlyCharge?.total ?? null,
     startMonths: orList((offer?.startOptions ?? []).filter((option) => option.startsAt).map((option) => option.label)),
@@ -489,7 +490,7 @@ export async function buildMessageData(payload: Payload, person: LoadedPerson, s
     weekPlan: learning?.weekPlan ?? [],
     completedOn,
     reference: extra.reference ?? orderReference ?? '',
-    amount: extra.amount ?? offer?.monthlyCharge?.total ?? offer?.price ?? CURRENT_SCHOLARSHIP_PRICE,
+    amount: extra.amount ?? offer?.monthlyCharge?.total ?? offer?.price ?? window.fee ?? DEFAULT_SCHOLARSHIP_FEE,
     paidAt: extra.paidAt ?? lagosDate(now),
     billingDay: periodEnd ? ordinal(Number(lagosDate(periodEnd, { day: 'numeric' }))) : '',
     monthNumber: Math.max(1, Math.floor((now - firstStart) / (30 * 86_400_000)) + 1),

@@ -27,6 +27,7 @@ export interface CheckoutPlan {
   price: number
   kind?: string | null
   scholarshipTier?: string | null
+  isActive?: boolean | null
   course?: unknown
 }
 
@@ -61,13 +62,13 @@ export async function prepareSubscriptionCheckout(
   const tier = planTier(input.plan)
   const charge = planCharge({ price: input.plan.price, kind: input.plan.kind, scholarshipTier: input.plan.scholarshipTier })
 
-  // The coupon plan is only for a learner with a valid code (their locked ₦2,500 rate is the other way in).
+  // The coupon plan is only for a learner with a valid code (their locked coupon rate is the other way in).
   let reservation: Reservation | null = null
   if (tier === 'coupon' && !access.viaLock) {
     if (input.couponCode === undefined || input.couponCode === null || input.couponCode === '') {
       throw new AppError('VALIDATION_ERROR', 'Enter your coupon code to use this price.')
     }
-    reservation = await reserveCoupon(payload, { code: input.couponCode, userId: input.userId, planId: input.plan.id, now })
+    reservation = await reserveCoupon(payload, { code: input.couponCode, userId: input.userId, planId: input.plan.id, planPrice: input.plan.price, now })
   }
 
   const deferredCard = input.billing === 'card' && start.startsAt !== null

@@ -24,6 +24,7 @@ import * as migration_20261106_131412_ambassadors_remove_legacy from './20261106
 import * as migration_20261107_090000_career_quiz_v2 from './20261107_090000_career_quiz_v2.js';
 import * as migration_20261109_155246_ambassadors_lead_attributions from './20261109_155246_ambassadors_lead_attributions.js';
 import * as migration_20261202_090000_year_end_cohort from './20261202_090000_year_end_cohort.js';
+import * as migration_20261209_120000_admin_set_fee from './20261209_120000_admin_set_fee.js';
 
 export const migrations = [
   {
@@ -155,5 +156,10 @@ export const migrations = [
     up: migration_20261202_090000_year_end_cohort.up,
     down: migration_20261202_090000_year_end_cohort.down,
     name: '20261202_090000_year_end_cohort'
+  },
+  {
+    up: migration_20261209_120000_admin_set_fee.up,
+    down: migration_20261209_120000_admin_set_fee.down,
+    name: '20261209_120000_admin_set_fee'
   },
 ];
