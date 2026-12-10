@@ -48,6 +48,7 @@ import { CouponRedemptions } from './src/collections/CouponRedemptions.js'
 import { ScholarshipWindow } from './src/globals/ScholarshipWindow.js'
 import { AmbassadorSettings } from './src/globals/AmbassadorSettings.js'
 import { EmailContent } from './src/globals/EmailContent.js'
+import { WhatsAppMessages } from './src/globals/WhatsAppMessages.js'
 
 import { ambassadorTrackEndpoint } from './src/endpoints/ambassadors/track.js'
 import { ambassadorAdminEndpoints } from './src/endpoints/ambassadors/admin.js'
@@ -288,7 +289,7 @@ export default buildConfig(mountPrefixedEndpoints({
     ScholarshipCoupons,
     CouponRedemptions,
   ],
-  globals: [ScholarshipWindow, EmailContent, AmbassadorSettings],
+  globals: [ScholarshipWindow, EmailContent, WhatsAppMessages, AmbassadorSettings],
   endpoints: [
     ambassadorTrackEndpoint,
     ambassadorConfigEndpoint,

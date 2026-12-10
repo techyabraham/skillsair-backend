@@ -84,6 +84,8 @@ import { StoryPreviewCell as StoryPreviewCell_f40fc5d0ba3cc363cd851ece4d6c26dd }
 import { LaptopStatusCell as LaptopStatusCell_f40fc5d0ba3cc363cd851ece4d6c26dd } from '../../../../src/admin/cells/cells'
 import { LaptopAwardCounter as LaptopAwardCounter_0bfbe00fbd74c218cfbadf6c1e828e7a } from '../../../../src/admin/edit/misc'
 import { WindowStatusPanel as WindowStatusPanel_0bfbe00fbd74c218cfbadf6c1e828e7a } from '../../../../src/admin/edit/misc'
+import { WhatsAppPlaceholderHelp as WhatsAppPlaceholderHelp_eb4a4e692e65251e2f6d50fd91c788fc } from '../../../../src/admin/edit/whatsapp-messages'
+import { WhatsAppMessagePreview as WhatsAppMessagePreview_eb4a4e692e65251e2f6d50fd91c788fc } from '../../../../src/admin/edit/whatsapp-messages'
 import { StudioNav as StudioNav_f4e8b4ff35c88295e8374b5efcf985bf } from '../../../../src/admin/nav/StudioNav'
 import { EnvRibbon as EnvRibbon_2b94eddacd8c2024d22b0d76dcd735a0 } from '../../../../src/admin/command/EnvRibbon'
 import { StudioSettingsMenu as StudioSettingsMenu_7854f16eeb99d348358d263293526898 } from '../../../../src/admin/nav/StudioSettingsMenu'
@@ -196,6 +198,8 @@ export const importMap = {
   "/src/admin/cells/cells#LaptopStatusCell": LaptopStatusCell_f40fc5d0ba3cc363cd851ece4d6c26dd,
   "/src/admin/edit/misc#LaptopAwardCounter": LaptopAwardCounter_0bfbe00fbd74c218cfbadf6c1e828e7a,
   "/src/admin/edit/misc#WindowStatusPanel": WindowStatusPanel_0bfbe00fbd74c218cfbadf6c1e828e7a,
+  "/src/admin/edit/whatsapp-messages#WhatsAppPlaceholderHelp": WhatsAppPlaceholderHelp_eb4a4e692e65251e2f6d50fd91c788fc,
+  "/src/admin/edit/whatsapp-messages#WhatsAppMessagePreview": WhatsAppMessagePreview_eb4a4e692e65251e2f6d50fd91c788fc,
   "/src/admin/nav/StudioNav#StudioNav": StudioNav_f4e8b4ff35c88295e8374b5efcf985bf,
   "/src/admin/command/EnvRibbon#EnvRibbon": EnvRibbon_2b94eddacd8c2024d22b0d76dcd735a0,
   "/src/admin/nav/StudioSettingsMenu#StudioSettingsMenu": StudioSettingsMenu_7854f16eeb99d348358d263293526898,
