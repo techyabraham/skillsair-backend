@@ -1,3 +1,4 @@
+import { attributeUser, attributionSnapshot } from '../../lib/ambassadors/attribution.js'
 import type { Endpoint, PayloadRequest } from 'payload'
 import { z } from 'zod'
 import { parseBody, sendSuccess, asyncHandler, readJsonBody } from '../../middleware/validate.js'
@@ -7,10 +8,17 @@ import { isValidPayloadId } from '../../utils/sanitize.js'
 import { initializeTransaction } from '../../lib/paystack.js'
 import { generatePaystackReference } from '../../utils/generate-code.js'
 import { AppError } from '../../types/index.js'
+import { certificatePrice } from '../../lib/pricing.js'
+import { PAYMENT_METHODS, paystackChannels } from '../../lib/billing.js'
+import { closeReplacedOrder } from '../../lib/order-replace.js'
 
 const purchaseSchema = z.object({
+  attribution: z.string().max(1000).optional(),
   courseId: z.string().min(1),
-  paymentMethod: z.enum(['paystack', 'bank_transfer']).optional(),
+  // Bank transfer is the default; see PAYMENT_METHODS in billing.ts.
+  paymentMethod: z.enum(PAYMENT_METHODS).optional(),
+  // "Complete payment" from order history: the learner's pending order this payment replaces.
+  replacesOrderId: z.union([z.string(), z.number()]).optional(),
 })
 
 interface EnrollmentDoc {
@@ -71,7 +79,9 @@ async function handler(req: PayloadRequest): Promise<Response> {
     depth: 0,
   })) as unknown as UserDoc
 
-  const amount = Number(process.env.CERTIFICATE_PRICE_NGN ?? '10000')
+  const amount = certificatePrice()
+  await attributeUser(payload, { userId: user.id, value: body.attribution, source: 'cookie_checkout' })
+  const snapshot = await attributionSnapshot(payload, user.id)
   const reference = generatePaystackReference('certificate', user.id)
 
   const order = await payload.create({
@@ -84,6 +94,7 @@ async function handler(req: PayloadRequest): Promise<Response> {
       currency: 'NGN',
       status: 'pending',
       reference,
+      metadata: { ...snapshot, paymentMethod: body.paymentMethod ?? 'bank_transfer' },
     },
     overrideAccess: true,
   })
@@ -94,7 +105,10 @@ async function handler(req: PayloadRequest): Promise<Response> {
     reference,
     callback_url: `${FRONTEND_URL}/payments/callback`,
     currency: 'NGN',
-    ...(body.paymentMethod === 'bank_transfer' ? { channels: ['bank_transfer'] } : {}),
+    ...(() => {
+      const channels = paystackChannels(body.paymentMethod ?? 'bank_transfer', false)
+      return channels ? { channels } : {}
+    })(),
     metadata: {
       userId: user.id,
       type: 'certificate',
@@ -103,6 +117,8 @@ async function handler(req: PayloadRequest): Promise<Response> {
       description: `Certificate for ${course.title}`,
     },
   })
+
+  await closeReplacedOrder(payload, { userId: user.id, replacesOrderId: body.replacesOrderId, newOrderId: order.id, type: 'certificate', courseId: course.id })
 
   return sendSuccess(
     { authorizationUrl: paystackResponse.data.authorization_url, reference, orderId: order.id },

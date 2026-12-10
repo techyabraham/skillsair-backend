@@ -1,8 +1,11 @@
 import type { CollectionAfterChangeHook, Payload } from 'payload'
 import { generateCertificatePdf, uploadCertificatePdf } from '../../lib/pdf-certificate.js'
 import { generateCertificateCode } from '../../utils/generate-code.js'
-import { courseCompletionEmail, certificateUnlockedEmail, sendEmail } from '../../lib/resend.js'
 import { logger } from '../../lib/logger.js'
+import { certificatePrice } from '../../lib/pricing.js'
+import { disableAtPaystack, stopBillingOnComplete } from '../../lib/billing.js'
+import { onLifecycleEvent } from '../../lib/lifecycle/events.js'
+import { afterCommit } from '../../lib/after-commit.js'
 
 interface UserDoc {
   email: string
@@ -26,11 +29,54 @@ function relationId(value: unknown): number | string | undefined {
 
 const FRONTEND_URL = process.env.FRONTEND_URL ?? 'https://skillsair.com'
 
+/**
+ * "Billed monthly until you finish": when a learner completes a programme, its monthly plan is
+ * switched off at Paystack. They keep access to the end of the month they've paid for.
+ * Owner switch: STOP_BILLING_ON_COMPLETE=false keeps billing until the learner cancels.
+ */
+export async function stopBillingForCompletedProgramme(payload: Payload, studentId: number | string, courseId: number | string): Promise<boolean> {
+  if (!stopBillingOnComplete()) return false
+  const live = await payload.find({
+    collection: 'subscriptions',
+    where: { and: [{ user: { equals: studentId } }, { course: { equals: courseId } }, { status: { in: ['active', 'past_due'] } }] },
+    limit: 5,
+    depth: 0,
+    overrideAccess: true,
+  })
+  let stopped = false
+  for (const doc of live.docs as unknown as Array<{ id: number; status: string; paystackSubscriptionCode?: string | null; paystackEmailToken?: string | null }>) {
+    const disabled = await disableAtPaystack(doc, 'programme_completed')
+    if (!disabled) continue
+    await payload.update({
+      collection: 'subscriptions',
+      id: doc.id,
+      // An active plan runs to the end of its paid month; a past-due one has nothing left to run.
+      data: { status: doc.status === 'active' ? 'cancelled' : 'expired', cancelledAt: new Date().toISOString() },
+      overrideAccess: true,
+    })
+    stopped = true
+  }
+  return stopped
+}
+
+/** "distinction" from 85%, otherwise "passed" (the pass mark itself is 70%). */
+export function scoreBand(score: number): 'passed' | 'distinction' {
+  return score >= 85 ? 'distinction' : 'passed'
+}
+
+export function scoreBandLabel(band: 'passed' | 'distinction'): string {
+  return band === 'distinction' ? 'Passed with distinction' : 'Passed'
+}
+
 /** Generates and uploads a course-completion certificate PDF, records it, and emails the student. */
 export async function issueCertificate(
   payload: Payload,
   studentId: number | string,
   courseId: number | string,
+  /** The paid certificate order, shown as a receipt in the certificate email (T9). */
+  receipt?: { reference: string; amount: number; paidAt: string },
+  /** The final exam that earned it (certificates issued after an exam show the result band). */
+  exam?: { score: number },
 ): Promise<unknown> {
   const existing = await payload.find({
     collection: 'certificates',
@@ -79,6 +125,7 @@ export async function issueCertificate(
     completionDate,
     certificateCode,
     verificationUrl,
+    ...(exam ? { resultLabel: scoreBandLabel(scoreBand(exam.score)) } : {}),
   })
   const pdfUrl = await uploadCertificatePdf(Number(studentId), certificateCode, pdfBuffer)
 
@@ -90,12 +137,13 @@ export async function issueCertificate(
       certificateCode,
       pdfUrl,
       issuedAt: new Date().toISOString(),
+      ...(exam ? { scoreBand: scoreBand(exam.score), examScore: exam.score } : {}),
     },
     overrideAccess: true,
   })
 
-  await sendEmail(student.email, courseCompletionEmail(student.firstName, course.title, verificationUrl))
-  await sendEmail(student.email, certificateUnlockedEmail(student.firstName, pdfUrl, verificationUrl))
+
+  await onLifecycleEvent(payload, { type: 'certificate_issued', userId: Number(studentId), courseId: Number(courseId), ...(receipt ? { receipt: { ...receipt, paidAt: new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Africa/Lagos' }).format(new Date(receipt.paidAt)) } } : {}) })
 
   return certificate
 }
@@ -104,14 +152,36 @@ export const afterComplete: CollectionAfterChangeHook = async ({ doc, previousDo
   if (operation !== 'update') return doc
   if (doc.status !== 'completed' || previousDoc?.status === 'completed') return doc
 
-  if (Number(process.env.CERTIFICATE_PRICE_NGN ?? '5000') > 0) return doc
-  try {
-    const studentId = relationId(doc.student)
-    const courseId = relationId(doc.course)
-    if (studentId === undefined || courseId === undefined) return doc
-    await issueCertificate(req.payload, studentId, courseId)
-  } catch (err) {
-    logger.error({ err, enrollmentId: doc.id }, 'course_completion_certificate_failed')
-  }
+  const { payload } = req
+  afterCommit('enrollment_completed', async () => {
+    const completedStudentId = relationId(doc.student)
+    const completedCourseId = relationId(doc.course)
+    if (completedStudentId !== undefined && completedCourseId !== undefined) {
+      let billingStopped = false
+      try {
+        billingStopped = await stopBillingForCompletedProgramme(payload, completedStudentId, completedCourseId)
+      } catch (err) {
+        logger.error({ err, enrollmentId: doc.id }, 'stop_billing_on_complete_failed')
+      }
+      await onLifecycleEvent(payload, {
+        type: 'enrollment_completed',
+        userId: Number(completedStudentId),
+        courseId: Number(completedCourseId),
+        enrollmentId: Number(doc.id),
+        billingStopped,
+      })
+    }
+
+    // With a certificate fee, the completion email (T8, sent through the completion event above) offers it.
+    if (certificatePrice() > 0) return
+    try {
+      const studentId = relationId(doc.student)
+      const courseId = relationId(doc.course)
+      if (studentId === undefined || courseId === undefined) return
+      await issueCertificate(payload, studentId, courseId)
+    } catch (err) {
+      logger.error({ err, enrollmentId: doc.id }, 'course_completion_certificate_failed')
+    }
+  })
   return doc
 }

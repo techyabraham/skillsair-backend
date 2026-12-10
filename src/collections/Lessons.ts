@@ -3,6 +3,10 @@ import { lexicalEditor } from '@payloadcms/richtext-lexical'
 import { slugify } from '../utils/slugify.js'
 import { resolveAuthUser } from '../middleware/authenticate.js'
 import { requireCourseAccess } from '../lib/course-access.js'
+import { STUDIO_GROUP } from '../admin/studio-config.js'
+import { lessonTranscriptEndpoint } from '../endpoints/stream/captions.js'
+import { bumpCourseCache } from '../lib/cache.js'
+import { afterCommit } from '../lib/after-commit.js'
 
 interface SectionWithCourse {
   course: number | string | { id: number | string }
@@ -32,10 +36,12 @@ interface PayloadLocalApi {
   }) => Promise<unknown>
 }
 
-async function recalculateCourseStats(
+export async function recalculateCourseStats(
   courseId: number | string,
   payload: PayloadLocalApi,
 ): Promise<void> {
+  // Lesson changes (and the once-per-course recalculation after imports) retire cached curricula.
+  await bumpCourseCache(courseId)
   const sections = await payload.find({
     collection: 'sections',
     where: { course: { equals: courseId } },
@@ -88,11 +94,12 @@ async function syncCourseStatsForLesson(
 }
 
 export const Lessons: CollectionConfig = {
-  slug: 'lessons',
+  slug: 'lessons', labels: { singular: 'Lesson', plural: 'Lessons' },
+  endpoints: [lessonTranscriptEndpoint],
   admin: {
-    group: 'Learning',
+    group: STUDIO_GROUP.learning,
     useAsTitle: 'title',
-    defaultColumns: ['title', 'section', 'order', 'duration', 'isPublished', 'updatedAt'],
+    defaultColumns: ['title', 'section', 'isFree', 'duration', 'isPublished', 'updatedAt'],
   },
   access: {
     read: async ({ req }): Promise<boolean | Where> => {
@@ -189,22 +196,61 @@ export const Lessons: CollectionConfig = {
       editor: lexicalEditor({}),
     },
     { name: 'driveFileId', type: 'text' },
-    { name: 'duration', type: 'number', defaultValue: 0 },
+    {
+      // Set by captions:import from the subtitle file next to the video in Drive. Captions and the
+      // transcript are served through access-checked endpoints, never the public lesson API.
+      name: 'captions',
+      type: 'array',
+      access: { read: ({ req }) => req.user?.role === 'admin' || req.user?.role === 'instructor' },
+      admin: { readOnly: true, description: 'Imported from the .srt next to the video (captions:import).' },
+      fields: [
+        { name: 'language', type: 'text', required: true, defaultValue: 'en' },
+        { name: 'label', type: 'text', required: true, defaultValue: 'English' },
+        // Long lectures' subtitles pass Payload's default 40,000-character limit; the column is unbounded.
+        { name: 'vtt', type: 'textarea', required: true, maxLength: 2_000_000 },
+        { name: 'sourceFileId', type: 'text' },
+        { name: 'sourceModifiedTime', type: 'text' },
+      ],
+    },
+    {
+      name: 'transcript',
+      type: 'textarea',
+      maxLength: 2_000_000,
+      access: { read: ({ req }) => req.user?.role === 'admin' || req.user?.role === 'instructor' },
+      admin: { readOnly: true, description: 'Plain text with [mm:ss] markers, from the captions.' },
+    },
+    { name: 'hasCaptions', type: 'checkbox', defaultValue: false, admin: { readOnly: true } },
+    {
+      // Documents kept in Google Drive (PDFs, worksheets, design files), streamed through the
+      // backend with the same access checks as the lesson video.
+      name: 'resources',
+      type: 'array',
+      labels: { singular: 'Resource', plural: 'Resources' },
+      admin: { description: 'Lesson materials stored in Google Drive. Learners open them from the lesson page.' },
+      fields: [
+        { name: 'title', type: 'text', required: true },
+        { name: 'driveFileId', type: 'text', required: true },
+        { name: 'mimeType', type: 'text' },
+      ],
+    },
+    { name: 'duration', type: 'number', defaultValue: 0, admin: { description: 'In seconds.', components: { Cell: '/src/admin/cells/cells#DurationCell' } } },
     { name: 'order', type: 'number', required: true },
-    { name: 'isFree', type: 'checkbox', defaultValue: false },
-    { name: 'isPublished', type: 'checkbox', defaultValue: false },
-    { name: 'section', type: 'relationship', relationTo: 'sections', required: true },
+    { name: 'isFree', type: 'checkbox', defaultValue: false, admin: { components: { Cell: '/src/admin/cells/cells#LessonTypeCell' } } },
+    { name: 'isPublished', type: 'checkbox', defaultValue: false, admin: { components: { Cell: '/src/admin/cells/cells#PublishStatusCell' } } },
+    { name: 'section', type: 'relationship', relationTo: 'sections', required: true, admin: { components: { Cell: '/src/admin/cells/cells#LessonPlaceCell' } } },
     { name: 'attachments', type: 'relationship', relationTo: 'media', hasMany: true },
   ],
   hooks: {
     afterChange: [
       async ({ doc, req }) => {
-        await syncCourseStatsForLesson(doc, req.payload as unknown as PayloadLocalApi)
+        // Bulk imports skip this per lesson and recalculate once per course at the end.
+        if ((req.context as { skipCourseStats?: boolean } | undefined)?.skipCourseStats) return
+        afterCommit('course_stats', () => syncCourseStatsForLesson(doc, req.payload as unknown as PayloadLocalApi))
       },
     ],
     afterDelete: [
       async ({ doc, req }) => {
-        await syncCourseStatsForLesson(doc, req.payload as unknown as PayloadLocalApi)
+        afterCommit('course_stats', () => syncCourseStatsForLesson(doc, req.payload as unknown as PayloadLocalApi))
       },
     ],
   },

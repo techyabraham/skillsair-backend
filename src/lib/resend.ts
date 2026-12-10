@@ -1,5 +1,17 @@
 import { Resend } from 'resend'
 import { logger } from './logger.js'
+import { sendViaCpaas } from './cpaas.js'
+import { providerFor, type EmailStream } from './email-provider.js'
+import { emailRedirectTarget, redirectSubject } from './email-redirect.js'
+import { emailVerification, passwordReset } from '../emails/index.js'
+import { accountAccessExtended } from '../emails/account-access-extended.js'
+import { accountAdminEnrolment, type AccountAdminEnrolmentData } from '../emails/account-admin-enrolment.js'
+import { accountEnrolment } from '../emails/account-enrolment.js'
+import { accountWelcome } from '../emails/account-welcome.js'
+import { leadDailySummary, type LeadSummaryInput } from '../emails/account-lead-summary.js'
+import { getSettings } from '../emails/override-store.js'
+
+export type { LeadSummaryInput }
 
 let resendClient: Resend | null = null
 
@@ -12,198 +24,122 @@ function getClient(): Resend {
   return resendClient
 }
 
-interface EmailContent {
+export interface EmailContent {
   subject: string
   html: string
   text: string
 }
 
-const BRAND_COLOR = '#1B5E20'
-const FROM_NAME = process.env.EMAIL_FROM_NAME ?? 'SkillsAir'
-const FROM_EMAIL = process.env.EMAIL_FROM ?? 'noreply@skillsair.com'
-const FRONTEND_URL = process.env.FRONTEND_URL ?? 'https://skillsair.com'
+/**
+ * Two sending streams on separate subdomains (see email-provider.ts). Transactional goes through
+ * Zoho CPaaS (formerly ZeptoMail) when CPAAS_SEND_MAIL_TOKEN is set; marketing always goes through
+ * Resend. Both use one sender name, and replies go to a monitored inbox that Imisi reads.
+ *
+ * This file keeps its old name so the many importers don't change; it is now the provider-neutral
+ * entry point (sendEmail) plus the account email templates.
+ */
+export type { EmailStream }
 
-function wrapHtml(bodyHtml: string): string {
-  return `<!DOCTYPE html>
-<html>
-<head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /></head>
-<body style="margin:0;padding:0;background-color:#f4f4f5;font-family:Arial,Helvetica,sans-serif;">
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#f4f4f5;padding:32px 0;">
-    <tr>
-      <td align="center">
-        <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="background-color:#ffffff;border-radius:8px;overflow:hidden;">
-          <tr>
-            <td style="background-color:${BRAND_COLOR};padding:24px 32px;">
-              <h1 style="color:#ffffff;font-size:20px;margin:0;">SkillsAir</h1>
-            </td>
-          </tr>
-          <tr>
-            <td style="padding:32px;color:#27272a;font-size:15px;line-height:1.6;">
-              ${bodyHtml}
-            </td>
-          </tr>
-          <tr>
-            <td style="padding:24px 32px;background-color:#fafafa;color:#a1a1aa;font-size:12px;">
-              You're receiving this email because you have an account with SkillsAir.
-              <a href="${FRONTEND_URL}/unsubscribe" style="color:#a1a1aa;">Unsubscribe</a>
-            </td>
-          </tr>
-        </table>
-      </td>
-    </tr>
-  </table>
-</body>
-</html>`
+export interface SendEmailOptions {
+  stream?: EmailStream
+  /** Extra headers, e.g. List-Unsubscribe for marketing and service email. */
+  headers?: Record<string, string>
+  /** Resend tags, e.g. { track: 'A', step: 'A1' }; letters, numbers, _ and - only. Not sent via CPAAS, which has no tags. */
+  tags?: Record<string, string>
 }
 
-function button(label: string, url: string): string {
-  return `<a href="${url}" style="display:inline-block;background-color:${BRAND_COLOR};color:#ffffff;text-decoration:none;padding:12px 24px;border-radius:6px;font-weight:bold;margin-top:16px;">${label}</a>`
+export const EMAIL_SENDER_NAME = process.env.EMAIL_FROM_NAME ?? 'Imisi from SkillsAir'
+const FROM_TRANSACTIONAL = process.env.EMAIL_FROM_TRANSACTIONAL ?? process.env.EMAIL_FROM ?? 'imisi@notify.skillsair.com'
+const FROM_MARKETING = process.env.EMAIL_FROM_MARKETING ?? 'imisi@mail.skillsair.com'
+const REPLY_TO = process.env.EMAIL_REPLY_TO ?? 'hello@skillsair.com'
+
+export function senderParts(stream: EmailStream): { name: string; address: string } {
+  // Studio (Email settings) can change the display name; the addresses stay as configured.
+  return { name: getSettings().senderName || EMAIL_SENDER_NAME, address: stream === 'marketing' ? FROM_MARKETING : FROM_TRANSACTIONAL }
 }
 
-export async function sendEmail(to: string, content: EmailContent): Promise<void> {
+export function senderAddress(stream: EmailStream): string {
+  const { name, address } = senderParts(stream)
+  return `${name} <${address}>`
+}
+
+async function sendWithResend(to: string, content: EmailContent, stream: EmailStream, options: SendEmailOptions): Promise<string | null> {
+  const result = await getClient().emails.send({
+    from: senderAddress(stream),
+    to,
+    replyTo: REPLY_TO,
+    subject: content.subject,
+    html: content.html,
+    text: content.text,
+    ...(options.headers ? { headers: options.headers } : {}),
+    ...(options.tags ? { tags: Object.entries(options.tags).map(([name, value]) => ({ name, value: value.replace(/[^A-Za-z0-9_-]/g, '_') })) } : {}),
+  })
+  if (result.error) throw new Error(`${result.error.name}: ${result.error.message}`)
+  return result.data?.id ?? null
+}
+
+async function sendWithCpaas(to: string, content: EmailContent, stream: EmailStream, options: SendEmailOptions): Promise<string | null> {
+  const result = await sendViaCpaas({
+    from: senderParts(stream),
+    to: [{ address: to.trim() }],
+    replyTo: { address: REPLY_TO },
+    subject: content.subject,
+    html: content.html,
+    text: content.text,
+    ...(options.headers ? { headers: options.headers } : {}),
+  })
+  logger.debug({ requestId: result.requestId, stream }, 'email_sent_cpaas')
+  return result.clientReference
+}
+
+/**
+ * Sends one email and returns the id stored as the message's providerId: Resend's email id, or
+ * the CPAAS client reference. Webhook events carry the same id back (used to match bounce and click events).
+ */
+export async function sendEmail(to: string, content: EmailContent, options: SendEmailOptions = {}): Promise<string | null> {
+  const stream = options.stream ?? 'transactional'
+  const provider = providerFor(stream)
+  const redirect = emailRedirectTarget()
+  if (redirect) {
+    content = { ...content, subject: redirectSubject(content.subject, [to]) }
+    to = redirect
+  }
   try {
-    await getClient().emails.send({
-      from: `${FROM_NAME} <${FROM_EMAIL}>`,
-      to,
-      subject: content.subject,
-      html: content.html,
-      text: content.text,
-    })
+    return provider === 'cpaas' ? await sendWithCpaas(to, content, stream, options) : await sendWithResend(to, content, stream, options)
   } catch (err) {
-    logger.error({ err, to, subject: content.subject }, 'email_send_failed')
+    logger.error({ err, stream, provider, subject: content.subject }, 'email_send_failed')
     throw err
   }
 }
 
+/** The account emails are Studio-editable templates in src/emails/account-*.ts; these keep their callers unchanged. */
+const content = (rendered: { subject: string; html: string; text: string }): EmailContent => ({ subject: rendered.subject, html: rendered.html, text: rendered.text })
+
 export function welcomeEmail(firstName: string): EmailContent {
-  const subject = `Welcome to SkillsAir, ${firstName}!`
-  const html = wrapHtml(`
-    <p>Hi ${firstName},</p>
-    <p>Your SkillsAir account has been created. We're excited to have you join thousands of African students leveling up their careers.</p>
-    ${button('Verify your email', `${FRONTEND_URL}/verify-email`)}
-  `)
-  return {
-    subject,
-    html,
-    text: `Hi ${firstName}, your SkillsAir account has been created. Verify your email at ${FRONTEND_URL}/verify-email`,
-  }
+  return content(accountWelcome.render({ firstName }))
 }
 
 export function emailVerificationEmail(firstName: string, verifyUrl: string): EmailContent {
-  const subject = 'Verify your SkillsAir email'
-  const html = wrapHtml(`
-    <p>Hi ${firstName},</p>
-    <p>Please verify your email address. This link is valid for 24 hours.</p>
-    ${button('Verify email', verifyUrl)}
-  `)
-  return {
-    subject,
-    html,
-    text: `Hi ${firstName}, verify your email (valid 24 hours): ${verifyUrl}`,
-  }
+  return emailVerification.render({ firstName, verifyUrl })
 }
 
 export function passwordResetEmail(firstName: string, resetUrl: string): EmailContent {
-  const subject = 'Reset your SkillsAir password'
-  const html = wrapHtml(`
-    <p>Hi ${firstName},</p>
-    <p>We received a request to reset your password. This link is valid for 1 hour. If you didn't request this, you can ignore this email.</p>
-    ${button('Reset password', resetUrl)}
-  `)
-  return {
-    subject,
-    html,
-    text: `Hi ${firstName}, reset your password (valid 1 hour): ${resetUrl}`,
-  }
+  return passwordReset.render({ firstName, resetUrl })
 }
 
 export function enrollmentConfirmationEmail(firstName: string, courseName: string, courseUrl: string): EmailContent {
-  const subject = `You are enrolled in ${courseName}`
-  const html = wrapHtml(`
-    <p>Hi ${firstName},</p>
-    <p>You're now enrolled in <strong>${courseName}</strong>. Start learning whenever you're ready.</p>
-    ${button('Start learning', courseUrl)}
-  `)
-  return {
-    subject,
-    html,
-    text: `Hi ${firstName}, you are enrolled in ${courseName}. Start learning: ${courseUrl}`,
-  }
-}
-
-export function courseCompletionEmail(firstName: string, courseName: string, certificateUrl: string): EmailContent {
-  const subject = `Congratulations! You completed ${courseName}`
-  const html = wrapHtml(`
-    <p>Hi ${firstName},</p>
-    <p>Congratulations on completing <strong>${courseName}</strong>! You've achieved a major milestone.</p>
-    ${button('Get your certificate', certificateUrl)}
-  `)
-  return {
-    subject,
-    html,
-    text: `Hi ${firstName}, congratulations on completing ${courseName}! Get your certificate: ${certificateUrl}`,
-  }
-}
-
-export function certificateUnlockedEmail(firstName: string, downloadUrl: string, verificationUrl: string): EmailContent {
-  const subject = 'Your certificate is ready to download'
-  const html = wrapHtml(`
-    <p>Hi ${firstName},</p>
-    <p>Your certificate is ready. Download it below and share your achievement on LinkedIn.</p>
-    ${button('Download certificate', downloadUrl)}
-    <p style="margin-top:16px;"><a href="${verificationUrl}">${verificationUrl}</a></p>
-  `)
-  return {
-    subject,
-    html,
-    text: `Hi ${firstName}, your certificate is ready: ${downloadUrl}. Verify at: ${verificationUrl}`,
-  }
-}
-
-export function paymentConfirmationEmail(
-  firstName: string,
-  reference: string,
-  amountFormatted: string,
-  itemDescription: string,
-): EmailContent {
-  const subject = `Payment confirmed — Order #${reference}`
-  const html = wrapHtml(`
-    <p>Hi ${firstName},</p>
-    <p>We've confirmed your payment of <strong>${amountFormatted}</strong> for ${itemDescription}.</p>
-    <p>Order reference: <strong>${reference}</strong></p>
-  `)
-  return {
-    subject,
-    html,
-    text: `Hi ${firstName}, payment confirmed for ${itemDescription}. Amount: ${amountFormatted}. Reference: ${reference}`,
-  }
+  return content(accountEnrolment.render({ firstName, courseName, courseUrl }))
 }
 
 export function accessExtendedEmail(firstName: string, newExpiryDate: string, daysAdded: number, reason: string): EmailContent {
-  const subject = 'Your SkillsAir access has been extended'
-  const html = wrapHtml(`
-    <p>Hi ${firstName},</p>
-    <p>Your access has been extended by <strong>${daysAdded} days</strong>.</p>
-    <p>New expiry: <strong>${newExpiryDate}</strong></p>
-    <p>Reason: ${reason}</p>
-  `)
-  return {
-    subject,
-    html,
-    text: `Hi ${firstName}, your access has been extended by ${daysAdded} days. New expiry: ${newExpiryDate}. Reason: ${reason}`,
-  }
+  return content(accountAccessExtended.render({ firstName, newExpiryDate, daysAdded, reason }))
 }
 
-export function subscriptionCancelledEmail(firstName: string, accessEndDate: string, resubscribeUrl: string): EmailContent {
-  const subject = 'Your SkillsAir subscription has been cancelled'
-  const html = wrapHtml(`
-    <p>Hi ${firstName},</p>
-    <p>Your subscription has been cancelled. You'll retain access until <strong>${accessEndDate}</strong>.</p>
-    ${button('Re-subscribe', resubscribeUrl)}
-  `)
-  return {
-    subject,
-    html,
-    text: `Hi ${firstName}, your subscription is cancelled. Access ends ${accessEndDate}. Re-subscribe: ${resubscribeUrl}`,
-  }
+export function adminEnrolmentEmail(data: AccountAdminEnrolmentData): EmailContent {
+  return content(accountAdminEnrolment.render(data))
+}
+
+/** Internal daily summary for the team. Contains first names only, no contact details. */
+export function leadDailySummaryEmail(input: LeadSummaryInput): EmailContent {
+  return content(leadDailySummary.render(input))
 }

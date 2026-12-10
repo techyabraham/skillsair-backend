@@ -1,10 +1,12 @@
+import { registerAmbassadorCommissionsJob } from './src/jobs/ambassador-commissions.js'
+import { registerAmbassadorPayoutsJob } from './src/jobs/ambassador-payouts.js'
 import express from 'express'
 import type { NextFunction, Request as ExpressRequest, Response as ExpressResponse } from 'express'
 import helmet from 'helmet'
 import cors from 'cors'
 import { Readable } from 'node:stream'
 import { loadEnv } from 'payload/node'
-import { handleEndpoints } from 'payload'
+import { getPayload, handleEndpoints } from 'payload'
 
 import { generalApiRateLimiter } from './src/lib/rate-limiter.js'
 import { securityHeaders } from './src/middleware/security-headers.js'
@@ -18,6 +20,30 @@ const { registerSubscriptionRenewalJob } = await import('./src/jobs/subscription
 const { registerAccessExpiryJob } = await import('./src/jobs/access-expiry.js')
 const { registerCertificateCleanupJob } = await import('./src/jobs/certificate-cleanup.js')
 const { registerOrderFulfillmentJob } = await import('./src/jobs/order-fulfillment.js')
+const { registerLeadDailySummaryJob } = await import('./src/jobs/lead-daily-summary.js')
+const { registerLifecycleJob } = await import('./src/jobs/lifecycle.js')
+const { registerScholarshipWindowJob } = await import('./src/jobs/scholarship-window.js')
+const { registerAssessmentJobs } = await import('./src/jobs/assessments.js')
+const { registerMonitoringJob } = await import('./src/jobs/monitoring.js')
+const { registerWorkQueueJob } = await import('./src/jobs/work-queue.js')
+const { registerGuidedPlanJob } = await import('./src/jobs/guided-plan.js')
+const { runsScheduledJobs } = await import('./src/jobs/scheduler.js')
+const { ensureOverrideStore } = await import('./src/emails/override-store.js')
+
+// APP_ROLE=worker runs the scheduled jobs and serves only /health; APP_ROLE=api serves the API with
+// no jobs (any number of replicas). Unset: one process does both, as before.
+const APP_ROLE = (process.env.APP_ROLE ?? '').toLowerCase()
+const { initObservability, captureError, flushObservability } = await import('./src/lib/observability.js')
+initObservability(APP_ROLE)
+process.on('unhandledRejection', (reason) => {
+  logger.error({ err: reason }, 'unhandled_rejection')
+  captureError(reason, { source: 'unhandledRejection' })
+})
+process.on('uncaughtException', (err) => {
+  logger.fatal({ err }, 'uncaught_exception')
+  captureError(err, { source: 'uncaughtException' })
+  void flushObservability().finally(() => process.exit(1))
+})
 
 const app = express()
 const PORT = Number(process.env.PORT ?? 3001)
@@ -33,7 +59,12 @@ app.use(
     credentials: true,
   }),
 )
-app.use(generalApiRateLimiter)
+// Signed provider webhooks (Meta sends every delivery status) must not share the per-IP budget.
+const SIGNED_WEBHOOK_PATHS = new Set(['/api/whatsapp/webhook'])
+app.use((req: ExpressRequest, res: ExpressResponse, next: NextFunction) => {
+  if (SIGNED_WEBHOOK_PATHS.has(req.path)) return next()
+  return generalApiRateLimiter(req, res, next)
+})
 app.use(securityHeaders)
 app.use((req: ExpressRequest, _res: ExpressResponse, next: NextFunction) => {
   logger.info({ method: req.method, url: req.originalUrl }, 'incoming_request')
@@ -41,8 +72,14 @@ app.use((req: ExpressRequest, _res: ExpressResponse, next: NextFunction) => {
 })
 
 app.get('/health', (_req: ExpressRequest, res: ExpressResponse) => {
-  res.json({ status: 'ok' })
+  res.json({ status: 'ok', role: APP_ROLE || 'api+jobs' })
 })
+
+if (APP_ROLE === 'worker') {
+  app.use((_req: ExpressRequest, res: ExpressResponse) => {
+    res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'This is the worker; the API runs on the API service.' } })
+  })
+}
 
 function buildFetchHeaders(expressReq: ExpressRequest): Headers {
   const headers = new Headers()
@@ -112,11 +149,24 @@ app.use((err: unknown, _req: ExpressRequest, res: ExpressResponse, _next: NextFu
 
 app.listen(PORT, () => {
   logger.info({ port: PORT }, 'server_started')
-  if (process.env.NODE_ENV === 'production') {
+  // Studio-edited email wording, held in memory (API and jobs render from it synchronously).
+  void getPayload({ config })
+    .then((payload) => ensureOverrideStore(payload))
+    .catch((err: unknown) => logger.error({ err }, 'email_overrides_store_start_failed'))
+  if (runsScheduledJobs()) {
     registerSubscriptionRenewalJob(config)
     registerAccessExpiryJob(config)
     registerCertificateCleanupJob(config)
     registerOrderFulfillmentJob(config)
-    logger.info({}, 'background_jobs_registered')
+    registerAmbassadorCommissionsJob(config)
+    registerAmbassadorPayoutsJob(config)
+    registerLeadDailySummaryJob(config)
+    registerLifecycleJob(config)
+    registerScholarshipWindowJob(config)
+    registerAssessmentJobs(config)
+    registerMonitoringJob(config)
+    registerWorkQueueJob(config)
+    registerGuidedPlanJob(config)
+    logger.info({ role: APP_ROLE || 'api+jobs' }, 'background_jobs_registered')
   }
 })

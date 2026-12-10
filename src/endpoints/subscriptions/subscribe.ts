@@ -1,3 +1,4 @@
+import { attributeUser, attributionSnapshot } from '../../lib/ambassadors/attribution.js'
 import type { Endpoint, PayloadRequest } from 'payload'
 import { z } from 'zod'
 import { parseBody, sendSuccess, asyncHandler, readJsonBody } from '../../middleware/validate.js'
@@ -7,10 +8,15 @@ import { isValidPayloadId } from '../../utils/sanitize.js'
 import { initializeTransaction, verifyPlanConfiguration } from '../../lib/paystack.js'
 import { generatePaystackReference } from '../../utils/generate-code.js'
 import { AppError } from '../../types/index.js'
-import { relationId } from '../../lib/course-access.js'
+import { ownsCourseOutright, relationId } from '../../lib/course-access.js'
 import { requirePrerequisites } from '../../lib/prerequisites.js'
+import { assertCanStartPlan, assertNoCurrentSubscription } from '../../lib/subscription-guards.js'
+import { planCharge } from '../../lib/scholarship-tiers.js'
+import { prepareSubscriptionCheckout, rollbackCheckout } from '../../lib/subscription-checkout.js'
+import { attachOrder } from '../../lib/coupons.js'
 
 const subscribeSchema = z.object({
+  attribution: z.string().max(1000).optional(),
   planId: z.string().min(1),
 })
 
@@ -22,6 +28,8 @@ interface PlanDoc {
   paystackPlanCode: string
   course: number | { id: number }
   interval: 'monthly' | 'annually'
+  kind?: 'scholarship' | 'standard' | null
+  scholarshipTier?: 'legacy' | 'current' | 'coupon' | null
 }
 
 interface UserDoc {
@@ -48,30 +56,24 @@ async function handler(req: PayloadRequest): Promise<Response> {
   const plan = (await payload
     .findByID({ collection: 'plans', id: body.planId, depth: 0 })
     .catch(() => null)) as unknown as PlanDoc | null
-  if (!plan || !plan.isActive) {
+  // A scholarship plan the owner has switched off (the fee changed) is still open to the learners locked to it;
+  // the access guard below decides, and refuses everyone else.
+  if (!plan || (!plan.isActive && plan.kind !== 'scholarship')) {
     throw new AppError('NOT_FOUND', 'Plan not found')
   }
+  await assertCanStartPlan(payload, plan, user.id)
   if (!plan.paystackPlanCode) throw new AppError('VALIDATION_ERROR', 'Subscription plan is not configured for billing')
-  await verifyPlanConfiguration(plan.paystackPlanCode, plan.price, plan.interval)
+  // The Paystack plan charges the price, plus VAT where it applies, plus the Paystack fee.
+  await verifyPlanConfiguration(plan.paystackPlanCode, planCharge(plan).total, plan.interval)
   const courseId = relationId(plan.course)
   if (courseId === undefined) throw new AppError('VALIDATION_ERROR', 'Subscription plan has no course')
   const subscribedCourse = await payload.findByID({ collection: 'courses', id: courseId, depth: 0, overrideAccess: true }).catch(() => null)
   if (!subscribedCourse || subscribedCourse.status !== 'published') throw new AppError('NOT_FOUND', 'Subscription course is unavailable')
   await requirePrerequisites(payload, user.id, courseId)
 
-  const activeSubscriptions = await payload.find({
-    collection: 'subscriptions',
-    where: { and: [{ user: { equals: user.id } }, { course: { equals: courseId } }, { status: { equals: 'active' } }, { currentPeriodEnd: { greater_than: new Date().toISOString() } }] },
-    limit: 1,
-  })
-  if (activeSubscriptions.totalDocs > 0) {
-    const existing = activeSubscriptions.docs[0] as unknown as SubscriptionDoc
-    if (existing.status === 'active') {
-      throw new AppError('ALREADY_EXISTS', 'You already have an active subscription')
-    }
-  }
+  await assertNoCurrentSubscription(payload, user.id, Number(courseId))
   const existingEnrollment = await payload.find({ collection: 'enrollments', where: { and: [{ student: { equals: user.id } }, { course: { equals: courseId } }] }, limit: 1, overrideAccess: true })
-  if (existingEnrollment.docs[0] && !existingEnrollment.docs[0].subscription) throw new AppError('ALREADY_EXISTS', 'You already own this course')
+  if (ownsCourseOutright(existingEnrollment.docs[0])) throw new AppError('ALREADY_EXISTS', 'You already own this course')
 
   const userDoc = (await payload.findByID({
     collection: 'users',
@@ -79,7 +81,14 @@ async function handler(req: PayloadRequest): Promise<Response> {
     depth: 0,
   })) as unknown as UserDoc
 
+  await attributeUser(payload, { userId: user.id, value: body.attribution, source: 'cookie_checkout' })
+  const snapshot = await attributionSnapshot(payload, user.id)
+  // Same rules as the main checkout: tier, coupon, VAT. This endpoint starts immediately and takes
+  // no coupon, so the coupon plan is only reachable here through a learner's own locked rate.
+  const prepared = await prepareSubscriptionCheckout(payload, { plan, userId: user.id, billing: 'card' })
+  const charged = prepared.charge.total
   const reference = generatePaystackReference('subscription', user.id)
+  try {
   const order = await payload.create({
     collection: 'orders',
     data: {
@@ -87,21 +96,25 @@ async function handler(req: PayloadRequest): Promise<Response> {
       type: 'subscription',
       plan: plan.id,
       course: courseId,
-      amount: plan.price,
+      amount: charged,
       currency: 'NGN',
       status: 'pending',
       reference,
+      metadata: { ...snapshot, paymentMethod: 'paystack', billing: 'card', ...prepared.metadata },
     },
     overrideAccess: true,
   })
+  if (prepared.reservation) await attachOrder(payload, prepared.reservation.redemptionId, Number(order.id))
 
   const paystackResponse = await initializeTransaction({
-    amount: Math.round(plan.price * 100),
+    amount: Math.round(charged * 100),
     email: userDoc.email,
     reference,
     callback_url: `${FRONTEND_URL}/subscriptions/callback`,
     currency: 'NGN',
     plan: plan.paystackPlanCode,
+    // Paystack renews subscriptions from a saved card, so monthly plans are card-only.
+    channels: ['card'],
     metadata: {
       userId: user.id,
       type: 'subscription',
@@ -115,6 +128,10 @@ async function handler(req: PayloadRequest): Promise<Response> {
     undefined,
     201,
   )
+  } catch (err) {
+    await rollbackCheckout(payload, prepared)
+    throw err
+  }
 }
 
 export const subscribeEndpoint: Endpoint = {

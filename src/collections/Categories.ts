@@ -1,10 +1,11 @@
 import type { CollectionConfig } from 'payload'
 import { slugify } from '../utils/slugify.js'
+import { STUDIO_GROUP } from '../admin/studio-config.js'
 
 export const Categories: CollectionConfig = {
-  slug: 'categories',
+  slug: 'categories', labels: { singular: 'School', plural: 'Schools' },
   admin: {
-    group: 'Content',
+    group: STUDIO_GROUP.website,
     useAsTitle: 'name',
     defaultColumns: ['name', 'slug', 'parent', 'updatedAt'],
   },
@@ -40,6 +41,15 @@ export const Categories: CollectionConfig = {
     {
       name: 'description',
       type: 'textarea',
+    },
+    {
+      name: 'freeExercise',
+      type: 'textarea',
+      maxLength: 600,
+      admin: {
+        description:
+          'Nurture email P2: a free 20-minute exercise for this school, 2–4 sentences with a free tool. e.g. "Open Google Sheets, paste in your last month of spending, and make a chart of where the money went." Leave empty to skip P2.',
+      },
     },
     {
       name: 'icon',

@@ -1,5 +1,8 @@
 import type { CollectionConfig } from 'payload'
 import { resolveAuthUser } from '../middleware/authenticate.js'
+import { STUDIO_GROUP } from '../admin/studio-config.js'
+import { DISPLAY_TITLES } from '../hooks/display-title.js'
+import { afterCommit } from '../lib/after-commit.js'
 
 function relationId(value: unknown): number | string | undefined {
   if (value === null || value === undefined) return undefined
@@ -10,10 +13,10 @@ function relationId(value: unknown): number | string | undefined {
 }
 
 export const LessonProgress: CollectionConfig = {
-  slug: 'lesson-progress',
+  slug: 'lesson-progress', labels: { singular: 'Lesson progress', plural: 'Lesson progress' },
   admin: {
-    group: 'People',
-    useAsTitle: 'id',
+    group: STUDIO_GROUP.learners,
+    useAsTitle: 'displayTitle',
     defaultColumns: ['student', 'course', 'lesson', 'isCompleted', 'lastWatchedAt'],
   },
   access: {
@@ -28,6 +31,7 @@ export const LessonProgress: CollectionConfig = {
     delete: ({ req }) => req.user?.role === 'admin',
   },
   fields: [
+    DISPLAY_TITLES.lessonProgress,
     { name: 'student', type: 'relationship', relationTo: 'users', required: true },
     { name: 'lesson', type: 'relationship', relationTo: 'lessons', required: true },
     { name: 'course', type: 'relationship', relationTo: 'courses', required: true },
@@ -37,6 +41,30 @@ export const LessonProgress: CollectionConfig = {
     { name: 'completedAt', type: 'date' },
   ],
   hooks: {
+    afterChange: [
+      async ({ doc, previousDoc, req }) => {
+        const studentId = relationId(doc.student)
+        if (studentId === undefined) return doc
+        if (doc.isCompleted && !previousDoc?.isCompleted) {
+          const { payload } = req
+          afterCommit('lesson_completed', async () => {
+            const { onLifecycleEvent } = await import('../lib/lifecycle/events.js')
+            await onLifecycleEvent(payload, { type: 'lesson_completed', userId: Number(studentId), courseId: Number(relationId(doc.course)) })
+          })
+        }
+        try {
+          const student = await req.payload.findByID({ collection: 'users', id: studentId, depth: 0, overrideAccess: true, req })
+          const last = Date.parse(String((student as { lifecycle?: { lastLearningAt?: string | null } }).lifecycle?.lastLearningAt ?? ''))
+          // Progress saves often while a video plays; one update every 15 minutes is enough.
+          if (!Number.isFinite(last) || Date.now() - last > 15 * 60 * 1000) {
+            await req.payload.update({ collection: 'users', id: studentId, data: { lifecycle: { lastLearningAt: new Date().toISOString() } }, depth: 0, overrideAccess: true, req })
+          }
+        } catch (err) {
+          req.payload.logger.error({ err, studentId }, 'last_learning_update_failed')
+        }
+        return doc
+      },
+    ],
     beforeValidate: [
       async ({ data, req, operation, originalDoc }) => {
         if (operation !== 'create' || !data) return data
@@ -47,6 +75,7 @@ export const LessonProgress: CollectionConfig = {
           collection: 'lesson-progress',
           where: { and: [{ student: { equals: studentId } }, { lesson: { equals: lessonId } }] },
           limit: 1,
+          req,
         })
         const isDuplicate = existing.docs.some((doc) => doc.id !== originalDoc?.id)
         if (isDuplicate) {
