@@ -2,6 +2,8 @@
 
 The same file lives in both repositories (`skillsair-backend/docs/` and `skillsair/docs/`). Keep the copies in sync.
 
+> **VAT is OFF by default (10 Dec 2026).** New learners pay the fee plus the Paystack fee only (₦2,500 → ₦2,640), and every "₦2,830 / ₦3,376 / plus VAT" figure below is the VAT-on case. To charge VAT again set `VAT_RATE=0.075` on the API, admin and migration runner (and `NEXT_PUBLIC_VAT_RATE=0.075` on the site build), redeploy, then run `npm run paystack:plan-fees -- --execute`. **Whenever VAT is switched on or off, run `npm run paystack:plan-fees -- --execute`**: Paystack plans have fixed amounts, and until they are moved checkout stops with "Paystack plan does not match". Saving the Scholarship window does not re-amount an existing plan.
+
 ## What this release does
 
 | Who | Monthly price | VAT | What they pay on Paystack |

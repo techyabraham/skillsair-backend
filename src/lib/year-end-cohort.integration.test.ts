@@ -9,6 +9,10 @@ import assert from 'node:assert/strict'
 import { sql } from '@payloadcms/db-postgres'
 import type { PayloadRequest } from 'payload'
 
+// These scenarios cover the VAT-on pricing (₦3,376 etc.). VAT is off by default now, so switch it on for this suite;
+// admin-set-fee.integration.test.ts covers the default (no VAT).
+process.env.VAT_RATE = '0.075'
+
 const enabled = Boolean(process.env.DATABASE_URI)
 
 test('year-end cohort: checkout, coupon, VAT, locked ₦2,000 rate and later starts (real DB, fake Paystack)', { skip: !enabled && 'DATABASE_URI not set' }, async (t) => {

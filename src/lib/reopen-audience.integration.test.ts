@@ -7,6 +7,10 @@ import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { sql } from '@payloadcms/db-postgres'
 
+// These scenarios cover the VAT-on pricing (₦3,376 etc.). VAT is off by default now, so switch it on for this suite;
+// admin-set-fee.integration.test.ts covers the default (no VAT).
+process.env.VAT_RATE = '0.075'
+
 const enabled = Boolean(process.env.DATABASE_URI)
 
 test('reopened scholarship email: who gets it (real engine, live, fake Resend)', { skip: !enabled && 'DATABASE_URI not set' }, async (t) => {
@@ -135,7 +139,7 @@ test('reopened scholarship email: who gets it (real engine, live, fake Resend)',
     assert.match(mail.text, /₦3,000 a month, plus 7\.5% VAT and the Paystack fee \(₦3,376 in all\)/)
     assert.match(mail.text, /choose January 2027, February 2027 or March 2027 as your start date/)
     assert.match(mail.text, new RegExp(`${code}`))
-    assert.match(mail.text, /₦2,500 a month \(plus VAT and the Paystack fee\)/)
+    assert.match(mail.text, /₦2,500 a month \(plus the charges shown at checkout\)/)
     assert.match(mail.html, new RegExp(`/r/[A-Za-z0-9]+\\?coupon=${code}`))
   })
 
