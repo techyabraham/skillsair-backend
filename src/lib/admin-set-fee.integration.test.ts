@@ -58,6 +58,8 @@ test('admin sets the fee and the coupon switch (real DB, fake Paystack)', { skip
     }
     return new Response(JSON.stringify({ status: false, message: `unexpected Paystack call ${method} ${path}` }), { status: 500 })
   }) as typeof fetch
+  // Expected charges come from the same rules the checkout uses, so the suite holds whether or not VAT is on.
+  const chargeKobo = (price: number, tier: 'current' | 'coupon' = 'current') => planCharge({ price, kind: 'scholarship', scholarshipTier: tier }).totalKobo
   const planPosts = () => calls.filter((c) => c.method === 'POST' && c.path === '/plan')
 
   /* ---------- a programme and a window ---------- */
@@ -97,13 +99,13 @@ test('admin sets the fee and the coupon switch (real DB, fake Paystack)', { skip
     assert.equal((await plansOf('current')).length, 0)
   })
 
-  await t.test('saving ₦2,500 in Studio creates the plan: ₦2,500 + 7.5% VAT + fee = ₦2,830 on Paystack', async () => {
+  await t.test('saving ₦2,500 in Studio creates the plan at the charged amount (no VAT unless VAT_RATE is set)', async () => {
     await save({ scholarshipPrice: 2500, couponsEnabled: false })
     const plans = await plansOf('current')
     assert.equal(plans.length, 1)
     assert.equal(plans[0].price, 2500)
     assert.equal(plans[0].isActive, true)
-    assert.equal(planKobo.get(plans[0].paystackPlanCode), 283_000)
+    assert.equal(planKobo.get(plans[0].paystackPlanCode), chargeKobo(2500))
     const refreshed = await payload.findByID({ collection: 'courses', id: courseId, depth: 0, overrideAccess: true }) as any
     assert.equal(refreshed.price, 2500)
     const u = await newUser()
@@ -111,7 +113,15 @@ test('admin sets the fee and the coupon switch (real DB, fake Paystack)', { skip
     assert.equal(offer.price, 2500)
     assert.equal(offer.couponsEnabled, false)
     assert.equal(offer.monthlyCharge?.price, 2500)
-    assert.equal(offer.monthlyCharge?.total, 2830)
+    assert.equal(offer.monthlyCharge?.total, chargeKobo(2500) / 100)
+  })
+
+  await t.test('VAT is off by default: ₦2,500 is charged as ₦2,500 + the Paystack fee, with no VAT line', async () => {
+    assert.ok(!process.env.VAT_RATE, 'run this suite without VAT_RATE')
+    const u = await newUser()
+    const offer = await offerFor(u.id)
+    assert.equal(offer.monthlyCharge?.vat, 0)
+    assert.equal(offer.monthlyCharge?.total, 2500 + (offer.monthlyCharge?.fee ?? 0))
   })
 
   await t.test('saving the same fee again changes nothing and makes no Paystack call', async () => {
@@ -140,7 +150,7 @@ test('admin sets the fee and the coupon switch (real DB, fake Paystack)', { skip
     const active = plans.filter((p) => p.isActive)
     assert.equal(active.length, 1)
     assert.equal(active[0].price, 3000)
-    assert.equal(planKobo.get(active[0].paystackPlanCode), 337_600)
+    assert.equal(planKobo.get(active[0].paystackPlanCode), chargeKobo(3000))
     assert.equal(plans.find((p) => p.id === oldPlanId).isActive, false)
     const refreshed = await payload.findByID({ collection: 'courses', id: courseId, depth: 0, overrideAccess: true }) as any
     assert.equal(refreshed.price, 3000)
@@ -151,11 +161,11 @@ test('admin sets the fee and the coupon switch (real DB, fake Paystack)', { skip
     const offer = await offerFor(fresh.id)
     assert.equal(offer.price, 3000)
     assert.equal(offer.monthlyCharge?.price, 3000)
-    assert.equal(offer.monthlyCharge?.total, 3376)
+    assert.equal(offer.monthlyCharge?.total, chargeKobo(3000) / 100)
     const kept = await offerFor(oldLearner.id)
     assert.equal(kept.price, 2500)
     assert.equal(kept.scholarshipPlanId, oldPlanId)
-    assert.equal(kept.monthlyCharge?.total, 2830)
+    assert.equal(kept.monthlyCharge?.total, chargeKobo(2500) / 100)
   })
 
   await t.test('a new learner cannot buy the old ₦2,500 plan by its id, but the locked learner can restart on it', async () => {
@@ -195,7 +205,7 @@ test('admin sets the fee and the coupon switch (real DB, fake Paystack)', { skip
     const r = await initiate(u, { type: 'subscription', planId: String(regular.id), paymentMethod: 'paystack', couponCode: code })
     assert.equal(r.status, 201, JSON.stringify(r.json))
     const order = (await payload.findByID({ collection: 'orders', id: r.json.data.orderId, depth: 0, overrideAccess: true })) as any
-    assert.equal(order.amount, 3376)
+    assert.equal(order.amount, chargeKobo(3000) / 100)
   })
 
   await t.test('if Paystack is down the save is refused and nothing changes; saving again once it is back works', async () => {
