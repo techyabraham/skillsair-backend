@@ -29,7 +29,11 @@ export type LifecycleEvent =
   | { type: 'access_ended'; userId: number; courseId?: number; subscriptionId?: number; reason: 'lapsed' | 'grace_expired' | 'legacy_access_expired' }
   | { type: 'enrollment_completed'; userId: number; courseId: number; enrollmentId: number; billingStopped: boolean }
   | { type: 'certificate_issued'; userId: number; courseId: number; receipt?: { reference: string; amount: number; paidAt: string } }
+  /** The certificate fee is paid and the programme has a final exam: the exam is open. */
+  | { type: 'exam_ready'; userId: number; courseId: number; receipt?: { reference: string; amount: number; paidAt: string } }
   | { type: 'lesson_completed'; userId: number; courseId: number }
+  /** The guided plan or chapter view (recorded; chapter-view learners get no plan emails). */
+  | { type: 'plan_pace_changed'; userId: number; courseId: number; enrollmentId: number; from: 'guided' | 'chapters'; to: 'guided' | 'chapters' }
 
 /** Bumps the cycle on unfinished enrolments, so a learner who lapses again gets the win-back emails again. */
 async function bumpLapseCycle(payload: Payload, userId: number, courseId?: number): Promise<number> {
@@ -77,11 +81,11 @@ async function orderReceipt(payload: Payload, orderId: number): Promise<EventDat
 }
 
 /**
- * Sends one event step (T1–T9, D1 and their WhatsApp versions) through the same sender as the
+ * Sends one event step (T1–T12, D1, L1–L2 and the WhatsApp versions) through the same sender as the
  * engine, so it's logged, idempotent and respects dry-run. Transactional steps go regardless of
  * marketing consent; service steps (T3, T4) respect "Learning reminders".
  */
-async function sendEventStep(
+export async function sendEventStep(
   payload: Payload,
   person: LoadedPerson,
   stepId: string,
@@ -122,6 +126,9 @@ async function sendForEvent(payload: Payload, event: LifecycleEvent): Promise<vo
   switch (event.type) {
     case 'lesson_completed':
       await attributeConversion(payload, event.userId, 'lesson')
+      return
+    case 'plan_pace_changed':
+      // Logged by onLifecycleEvent; the plan emails read the pace on every run.
       return
     case 'first_payment_success': {
       await attributeConversion(payload, event.userId, 'subscribed')
@@ -205,10 +212,16 @@ async function sendForEvent(payload: Payload, event: LifecycleEvent): Promise<vo
       await sendEventStep(payload, person, 'T8', t8, { channel: 'whatsapp', template: 'skillsair_course_complete' })
       return
     }
+    case 'exam_ready': {
+      const person = await forUser(event.userId)
+      const receipt = event.receipt ? { ...event.receipt, paidAt: lagosDay(Date.parse(event.receipt.paidAt)) } : {}
+      if (person) await sendEventStep(payload, person, 'T12', stage(`exam:${event.userId}:${event.courseId}`, 0, event.courseId), undefined, receipt)
+      return
+    }
     case 'certificate_issued': {
       await attributeConversion(payload, event.userId, 'certificate')
       const person = await forUser(event.userId)
-      if (person) await sendEventStep(payload, person, 'T9', stage(`cert:${event.courseId}`, 0, event.courseId), undefined, event.receipt ?? {})
+      if (person) await sendEventStep(payload, person, 'T9', stage(`cert:${event.userId}:${event.courseId}`, 0, event.courseId), undefined, event.receipt ?? {})
       return
     }
   }

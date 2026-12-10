@@ -11,6 +11,13 @@ import * as migration_20261019_090000_display_titles from './20261019_090000_dis
 import * as migration_20261020_090000_subscription_billing from './20261020_090000_subscription_billing.js';
 import * as migration_20261022_090000_lesson_resources from './20261022_090000_lesson_resources.js';
 import * as migration_20261022_100000_bonus_courses from './20261022_100000_bonus_courses.js';
+import * as migration_20261023_090000_learning_quality_foundations from './20261023_090000_learning_quality_foundations.js';
+import * as migration_20261023_100000_lesson_captions from './20261023_100000_lesson_captions.js';
+import * as migration_20261023_110000_certificate_exam from './20261023_110000_certificate_exam.js';
+import * as migration_20261023_120000_scale_indexes from './20261023_120000_scale_indexes.js';
+import * as migration_20261025_090000_guided_plan from './20261025_090000_guided_plan.js';
+import * as migration_20261025_100000_email_overrides from './20261025_100000_email_overrides.js';
+import * as migration_20261027_090000_guided_plan_days from './20261027_090000_guided_plan_days.js';
 
 export const migrations = [
   {
@@ -77,5 +84,40 @@ export const migrations = [
     up: migration_20261022_100000_bonus_courses.up,
     down: migration_20261022_100000_bonus_courses.down,
     name: '20261022_100000_bonus_courses'
+  },
+  {
+    up: migration_20261023_090000_learning_quality_foundations.up,
+    down: migration_20261023_090000_learning_quality_foundations.down,
+    name: '20261023_090000_learning_quality_foundations'
+  },
+  {
+    up: migration_20261023_100000_lesson_captions.up,
+    down: migration_20261023_100000_lesson_captions.down,
+    name: '20261023_100000_lesson_captions'
+  },
+  {
+    up: migration_20261023_110000_certificate_exam.up,
+    down: migration_20261023_110000_certificate_exam.down,
+    name: '20261023_110000_certificate_exam'
+  },
+  {
+    up: migration_20261023_120000_scale_indexes.up,
+    down: migration_20261023_120000_scale_indexes.down,
+    name: '20261023_120000_scale_indexes'
+  },
+  {
+    up: migration_20261025_090000_guided_plan.up,
+    down: migration_20261025_090000_guided_plan.down,
+    name: '20261025_090000_guided_plan'
+  },
+  {
+    up: migration_20261025_100000_email_overrides.up,
+    down: migration_20261025_100000_email_overrides.down,
+    name: '20261025_100000_email_overrides'
+  },
+  {
+    up: migration_20261027_090000_guided_plan_days.up,
+    down: migration_20261027_090000_guided_plan_days.down,
+    name: '20261027_090000_guided_plan_days'
   },
 ];

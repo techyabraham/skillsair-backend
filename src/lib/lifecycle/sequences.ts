@@ -127,6 +127,8 @@ export const SEQUENCES: Step[] = [
   // Month-by-month (transfer/OPay) plans: next month due soon (T10) and in grace (T11).
   { id: 'T10', track: 'T', ...transactionalEmail, template: 'T10', anchor: 'event', offsetHours: 0 },
   { id: 'T11', track: 'T', ...transactionalEmail, template: 'T11', anchor: 'event', offsetHours: 0 },
+  // Certificate paid: the final exam is open (T12).
+  { id: 'T12', track: 'T', ...transactionalEmail, template: 'T12', anchor: 'event', offsetHours: 0 },
 
   // Track D: failed payment. D1 goes on the event; access pauses when the grace days end.
   { id: 'D1', track: 'D', ...transactionalEmail, template: 'D1', anchor: 'event', offsetHours: 0 },
@@ -148,6 +150,11 @@ export const SEQUENCES: Step[] = [
     followUp: { template: 'skillsair_learning_nudge', kind: 'marketing', afterHours: 24, unless: 'opened' },
   },
   { id: 'I3', track: 'I', ...serviceEmail, template: 'I3', anchor: 'stage_entered', offsetHours: 18 * 24 },
+
+  // Track L: the guided 12-week plan (service). Sent by the guided-plan job (src/jobs/guided-plan.ts):
+  // L1 every Monday 07:30 Lagos (this week's goals), L2 Thursday 18:00 to learners who are behind.
+  { id: 'L1', track: 'L', ...serviceEmail, template: 'L1', anchor: 'event', offsetHours: 0 },
+  { id: 'L2', track: 'L', ...serviceEmail, template: 'L2', anchor: 'event', offsetHours: 0 },
 
   // Track R: lapsed before finishing, at the locked ₦2,000 a month. T6 goes on the event.
   { id: 'R1', track: 'R', ...marketingEmail, template: 'R1', anchor: 'stage_entered', offsetHours: 3 * 24 },
