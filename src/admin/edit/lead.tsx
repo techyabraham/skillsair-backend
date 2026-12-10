@@ -11,6 +11,7 @@ import { Avatar, ChatBubbles, EmptyState, InfoTip, StatusPill, Timeline, type Ch
 import { isAdmin } from '../data/auth'
 import { relId } from '../data/batch'
 import { formatAbsolute, formatDay, formatRelative, formatWhen } from '../format'
+import { STAGE_LABELS, renderFollowUp, resumeLink, scholarshipDeadline, stageForStatus, templateFor, whatsappChatLink } from '../../lib/whatsapp-followup'
 
 type Props = UIFieldServerProps
 type Lead = Record<string, unknown> & { id?: number }
@@ -27,6 +28,25 @@ const STATUS: Record<string, { label: string; tone: 'info' | 'neutral' | 'accent
 /** What the score is made of (src/lib/leads.ts scoreLeadEvent): shown as a tooltip. */
 const SCORE_HELP =
   'Score rises with intent: +40 for asking to talk or writing a message, +40 for a failed payment, +30 for an account without payment, +20 for viewing the offer twice, +10 for looking while the window closes. 100 is the maximum.'
+
+/** The WhatsApp button's link: their chat with the follow-up for their stage already typed in. */
+async function followUpLink(props: Props, lead: Lead, phone: string, programme: string | null) {
+  const stage = stageForStatus(lead.status)
+  if (!stage) return { href: whatsappChatLink(phone, null), title: 'Opens a blank WhatsApp chat' }
+  const [saved, window] = await Promise.all([
+    props.payload.findGlobal({ slug: 'whatsapp-messages' as never, depth: 0, overrideAccess: true }).catch(() => null),
+    props.payload.findGlobal({ slug: 'scholarship-window', depth: 0, overrideAccess: true }).catch(() => null),
+  ])
+  const template = templateFor(stage, saved as Record<string, string | null> | null)
+  if (!template) return { href: whatsappChatLink(phone, null), title: `Opens a blank WhatsApp chat (no message set for “${STAGE_LABELS[stage]}”)` }
+  const text = renderFollowUp(template, {
+    name: String(lead.firstName ?? ''),
+    programme,
+    link: resumeLink(lead.resumeCode as string | undefined),
+    deadline: scholarshipDeadline(window as { isOpen?: boolean; closesAt?: string } | null),
+  })
+  return { href: whatsappChatLink(phone, text), title: `Opens WhatsApp with the “${STAGE_LABELS[stage]}” message typed in` }
+}
 
 async function names(props: Props, lead: Lead) {
   const [course, school] = await Promise.all([
@@ -54,6 +74,7 @@ export async function LeadProfile(props: Props) {
   })
   const last = lastMessage.docs[0] as unknown as { track: string; stepId: string; sentAt: string; status: string } | undefined
   const consentAt = lead.marketingConsentAt as string | undefined
+  const chat = phone && !lead.optedOutAt ? await followUpLink(props, lead, phone, programme) : null
   return (
     <section className="sa-profile" aria-label="Applicant summary">
       <Avatar name={name} size={56} />
@@ -68,8 +89,8 @@ export async function LeadProfile(props: Props) {
           <span className="sa-muted">Applied {formatWhen(lead.createdAt as string)}</span>
         </p>
         <div className="sa-profile__chips">
-          {phone && !lead.optedOutAt ? (
-            <a className="sa-button sa-button--whatsapp sa-button--sm" href={`https://wa.me/${phone}`} target="_blank" rel="noreferrer noopener">
+          {chat ? (
+            <a className="sa-button sa-button--whatsapp sa-button--sm" href={chat.href} title={chat.title} target="_blank" rel="noreferrer noopener">
               <MessageCircle size={14} strokeWidth={2} aria-hidden /> WhatsApp
             </a>
           ) : null}

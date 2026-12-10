@@ -845,3 +845,13 @@ a.sa-timeline__link:hover { background: var(--sa-surface-sunken); }
   .sa-view [class~="xl:grid-cols-3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .sa-view [class~="xl:grid-cols-5"] { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 }
+
+/* Studio → WhatsApp messages: placeholder help and the live preview under each message. */
+.sa-wa-help { margin: 0 0 24px; padding: 16px 20px; border-radius: var(--style-radius-l); background: var(--sa-surface-sunken); color: var(--sa-ink); }
+.sa-wa-help p { margin: 0 0 8px; }
+.sa-wa-help ul { margin: 0 0 8px; padding-left: 20px; }
+.sa-wa-help li { margin: 4px 0; }
+.sa-wa-preview { margin: -8px 0 32px; }
+.sa-wa-preview figcaption { margin-bottom: 6px; font-size: 13px; }
+.sa-wa-preview__text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.sa-wa-preview__empty { margin: -8px 0 32px; }

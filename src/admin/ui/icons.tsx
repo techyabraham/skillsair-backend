@@ -63,6 +63,7 @@ export const ENTITY_ICONS: Record<string, LucideIcon> = {
   discussions: MessagesSquare,
   messages: Mail,
   'email-content': PenLine,
+  'whatsapp-messages': MessageCircle,
   emails: MailOpen,
   'email-overrides': MailOpen,
   'email-override-history': History,
