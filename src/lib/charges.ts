@@ -11,15 +11,24 @@ import { paystackFee } from './billing.js'
  *
  * Grandfathered plans (the ₦2,000 "legacy" Access Scholarship) pass `vat: false`, which gives
  * exactly the amount they have always paid (₦2,000 + ₦31 Paystack fee = ₦2,031).
+ *
+ * VAT is OFF unless VAT_RATE is set. To charge Nigerian VAT, set VAT_RATE=0.075 on the API, admin
+ * and migration runner (and NEXT_PUBLIC_VAT_RATE=0.075 on the site), redeploy, then run
+ * `npm run paystack:plan-fees -- --execute` so the Paystack plans charge the new totals.
  */
-export const DEFAULT_VAT_RATE = 0.075
+export const NIGERIAN_VAT_RATE = 0.075
 
-/** VAT rate from VAT_RATE (a fraction, e.g. 0.075; 0 switches VAT off). Anything invalid falls back to 7.5%. */
+/** VAT rate from VAT_RATE (a fraction, e.g. 0.075). Unset, empty, 0 or anything invalid means no VAT. */
 export function vatRate(): number {
   const raw = process.env.VAT_RATE
-  if (raw === undefined || raw.trim() === '') return DEFAULT_VAT_RATE
+  if (raw === undefined || raw.trim() === '') return 0
   const value = Number(raw)
-  return Number.isFinite(value) && value >= 0 && value <= 0.5 ? value : DEFAULT_VAT_RATE
+  return Number.isFinite(value) && value >= 0 && value <= 0.5 ? value : 0
+}
+
+/** Whether VAT is being charged at all right now. */
+export function vatIsOn(): boolean {
+  return vatRate() > 0
 }
 
 export interface Charge {

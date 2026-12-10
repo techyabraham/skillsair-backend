@@ -80,7 +80,7 @@ export const ScholarshipCoupons: CollectionConfig = {
       admin: {
         step: 100,
         description:
-          'What learners using this code pay each month, in whole naira, before 7.5% VAT and the Paystack fee. Saving sets the price up for every programme. It works only while "Coupons are on" is ticked in Scholarship window. Changing it later does not change what people who already used the code pay.',
+          'What learners using this code pay each month, in whole naira, before the Paystack fee (and VAT, if switched on). Saving sets the price up for every programme. It works only while "Coupons are on" is ticked in Scholarship window. Changing it later does not change what people who already used the code pay.',
       },
       validate: (value: unknown) =>
         isValidScholarshipFee(value) ? true : `Enter a whole number of naira between ₦${MIN_SCHOLARSHIP_FEE.toLocaleString('en-NG')} and ₦${MAX_SCHOLARSHIP_FEE.toLocaleString('en-NG')}`,

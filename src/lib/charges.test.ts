@@ -1,10 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { chargeFor, vatOn, vatRate } from './charges.js'
+import { chargeFor, NIGERIAN_VAT_RATE, vatIsOn, vatOn, vatRate } from './charges.js'
 import { PAYSTACK_FEE, paystackFee, withPaystackFee } from './billing.js'
 
 /**
- * The owner's pricing for the year-end cohort, all per month and all before the Paystack fee
+ * With VAT switched on (VAT_RATE=0.075), the owner's pricing for the year-end cohort, all per month and all before the Paystack fee
  * that is passed on to the learner:
  *   ₦2,000 legacy (existing learners)  no VAT      → ₦2,031 (unchanged from today)
  *   ₦3,000 new cohort                  +7.5% VAT   → ₦3,376
@@ -21,14 +21,14 @@ test('existing learners pay exactly what they always have: ₦2,000 + ₦31 Pays
 })
 
 test('the new cohort: ₦3,000 + 7.5% VAT, with the Paystack fee on top of that', () => {
-  const current = chargeFor(3000, { vat: true })
+  const current = chargeFor(3000, { vat: true, rate: NIGERIAN_VAT_RATE })
   assert.equal(current.vat, 225)
   assert.equal(current.fee, 151)
   assert.equal(current.total, 3376)
 })
 
 test('the year-end coupon: ₦2,500 + 7.5% VAT (₦187.50), with the Paystack fee on top of that', () => {
-  const coupon = chargeFor(2500, { vat: true })
+  const coupon = chargeFor(2500, { vat: true, rate: NIGERIAN_VAT_RATE })
   assert.equal(coupon.vat, 187.5)
   assert.equal(coupon.fee, 142.5)
   assert.equal(coupon.total, 2830)
@@ -36,10 +36,10 @@ test('the year-end coupon: ₦2,500 + 7.5% VAT (₦187.50), with the Paystack fe
 })
 
 test('standard fees also carry VAT: ₦40,000 a month and ₦100,000 once', () => {
-  assert.equal(chargeFor(40_000, { vat: true }).vat, 3000)
-  assert.equal(chargeFor(40_000, { vat: true }).total, 43_757)
-  assert.equal(chargeFor(100_000, { vat: true }).vat, 7500)
-  assert.equal(chargeFor(100_000, { vat: true }).total, 109_239)
+  assert.equal(chargeFor(40_000, { vat: true, rate: NIGERIAN_VAT_RATE }).vat, 3000)
+  assert.equal(chargeFor(40_000, { vat: true, rate: NIGERIAN_VAT_RATE }).total, 43_757)
+  assert.equal(chargeFor(100_000, { vat: true, rate: NIGERIAN_VAT_RATE }).vat, 7500)
+  assert.equal(chargeFor(100_000, { vat: true, rate: NIGERIAN_VAT_RATE }).total, 109_239)
 })
 
 test('a zero or negative price charges nothing', () => {
@@ -53,19 +53,24 @@ test('VAT is worked out in kobo and rounds to the nearest kobo', () => {
   assert.equal(vatOn(2000, 0), 0)
 })
 
-test('VAT_RATE: 7.5% by default, 0 switches it off, junk falls back to 7.5%', () => {
+test('VAT is off unless VAT_RATE is set; junk also means off', () => {
   const original = process.env.VAT_RATE
   try {
     delete process.env.VAT_RATE
+    assert.equal(vatRate(), 0)
+    assert.equal(vatIsOn(), false)
+    // With VAT off, a "VAT" plan costs exactly the price plus the Paystack fee.
+    assert.deepEqual(chargeFor(3000, { vat: true }), chargeFor(3000, { vat: false }))
+    assert.equal(chargeFor(3000, { vat: true }).total, withPaystackFee(3000))
+    process.env.VAT_RATE = '0.075'
     assert.equal(vatRate(), 0.075)
+    assert.equal(vatIsOn(), true)
+    assert.equal(chargeFor(3000, { vat: true }).vat, 225)
     process.env.VAT_RATE = '0'
     assert.equal(vatRate(), 0)
-    assert.equal(chargeFor(3000, { vat: true }).vat, 0)
-    process.env.VAT_RATE = '0.05'
-    assert.equal(vatRate(), 0.05)
     for (const junk of ['abc', '-1', '7.5', '']) {
       process.env.VAT_RATE = junk
-      assert.equal(vatRate(), 0.075, `VAT_RATE=${JSON.stringify(junk)}`)
+      assert.equal(vatRate(), 0, `VAT_RATE=${JSON.stringify(junk)}`)
     }
   } finally {
     if (original === undefined) delete process.env.VAT_RATE

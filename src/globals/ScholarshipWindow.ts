@@ -53,7 +53,7 @@ export const ScholarshipWindow: GlobalConfig = {
           admin: {
             step: 100,
             description:
-              'What new learners pay each month, in whole naira. 7.5% VAT and the Paystack fee are added on top at checkout (₦2,500 shows as ₦2,830). Saving a new fee sets up the new price for every programme. Learners who already joined keep the fee they joined on. Nothing changes for them.',
+              'What new learners pay each month, in whole naira. The Paystack fee is added on top at checkout (and VAT, only if it has been switched on with VAT_RATE). Saving a new fee sets up the new price for every programme. Learners who already joined keep the fee they joined on. Nothing changes for them.',
           },
           validate: (value: unknown) =>
             isValidScholarshipFee(value) ? true : `Enter a whole number of naira between ₦${MIN_SCHOLARSHIP_FEE.toLocaleString('en-NG')} and ₦${MAX_SCHOLARSHIP_FEE.toLocaleString('en-NG')}`,

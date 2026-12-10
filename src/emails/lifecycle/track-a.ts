@@ -342,7 +342,7 @@ export const W1 = lifecycleEmail({
     },
     couponLine: {
       label: 'Year-end coupon (shown only while a coupon applies to them)',
-      default: 'Year-end coupon: use the code **{{couponCode}}** for {{couponPrice}} a month (plus VAT and the Paystack fee). It is for the first {{couponPlaces}} learners to use it and ends {{couponEndsOn}}, so it may run out before then.',
+      default: 'Year-end coupon: use the code **{{couponCode}}** for {{couponPrice}} a month (plus the charges shown at checkout). It is for the first {{couponPlaces}} learners to use it and ends {{couponEndsOn}}, so it may run out before then.',
       required: ['couponCode'],
     },
     ready: { label: 'Closing line', default: 'Your personal offer is ready.' },

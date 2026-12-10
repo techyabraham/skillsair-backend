@@ -194,7 +194,7 @@ test('W1 tells a new lead the price with VAT, the start dates and (when live) th
   assert.ok(!/coupon/i.test(plain.text), 'no coupon line when none is live')
 
   const withCoupon = w1.render({ ...SAMPLE, price: 3000, vatApplies: true, monthlyTotal: 3376, offerUrl: 'https://skillsair.com/r/abc123', coupon: { code: 'START2500', price: 2500, places: 64, endsOn: '31 December' } }, links)
-  assert.match(withCoupon.text, /code \*{0,2}START2500\*{0,2} for ₦2,500 a month \(plus VAT and the Paystack fee\)/)
+  assert.match(withCoupon.text, /code \*{0,2}START2500\*{0,2} for ₦2,500 a month \(plus the charges shown at checkout\)/)
   assert.match(withCoupon.text, /first 64 learners/)
   assert.match(withCoupon.text, /ends 31 December/)
   assert.match(withCoupon.html, /https:\/\/skillsair\.com\/r\/abc123\?coupon=START2500/)

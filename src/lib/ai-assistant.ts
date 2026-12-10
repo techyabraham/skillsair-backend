@@ -1,4 +1,5 @@
 import { Anthropic, APIError, RateLimitError } from '@anthropic-ai/sdk'
+import { vatIsOn } from './charges.js'
 import type { BetaTextBlock } from '@anthropic-ai/sdk/resources/beta/messages/messages'
 import { logger } from './logger.js'
 import { ASSISTANT_SYSTEM_PROMPT } from '../content/assistant-knowledge.js'
@@ -41,8 +42,8 @@ function contextBlock(context: AssistantContext): string {
     if (context.windowOpen && context.price !== undefined) {
       const price = context.vatApplies
         ? `${naira(context.price)} a month plus 7.5% VAT and the Paystack fee${context.monthlyTotal ? ` (${naira(context.monthlyTotal)} in all)` : ''}`
-        : `${naira(context.price)} a month (their locked rate, no VAT; the Paystack fee applies)`
-      lines.push(`Access Scholarship price for this applicant: ${price}. Standard fee ${naira(context.standardPrice ?? 100000)} once plus VAT. Window closes ${context.closesOn}.`)
+        : `${naira(context.price)} a month (${vatIsOn() ? 'their locked rate, no VAT; ' : ''}the Paystack fee applies)`
+      lines.push(`Access Scholarship price for this applicant: ${price}. Standard fee ${naira(context.standardPrice ?? 100000)} once${vatIsOn() ? ' plus VAT' : ''}. Window closes ${context.closesOn}.`)
     } else if (context.standardPrice !== undefined) {
       lines.push(`No scholarship window is open now; the standard fee ${naira(context.standardPrice)} applies.`)
     }

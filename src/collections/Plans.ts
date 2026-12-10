@@ -55,7 +55,7 @@ export const Plans: CollectionConfig = {
       admin: {
         condition: (data) => data?.kind === 'scholarship',
         description:
-          'Decides who may start this plan. Legacy is never sold to new learners and carries no VAT. Current and coupon plans carry 7.5% VAT. Each programme has one active current plan: saving a new fee in Scholarship window creates it and switches the old one off. You normally never need to edit plans by hand.',
+          'Decides who may start this plan. Legacy is never sold to new learners and never carries VAT. Current and coupon plans carry VAT only while it is switched on (VAT_RATE). Each programme has one active current plan: saving a new fee in Scholarship window creates it and switches the old one off. You normally never need to edit plans by hand.',
       },
       validate: (value: unknown, { siblingData }: { siblingData: Record<string, unknown> }) => {
         if (siblingData?.kind === 'scholarship' && !value) return 'Choose the scholarship tier for this plan'

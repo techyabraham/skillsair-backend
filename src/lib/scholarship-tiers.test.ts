@@ -4,6 +4,7 @@ import { planCharge, planChargesVat, planTier, oneOffCharge } from './scholarshi
 import { lockedRate, lockedTier, resolvePriceLock, type LockSubscription } from './price-lock.js'
 import { IMMEDIATE, lagosMidnight, resolveStart, startOptions } from './start-options.js'
 
+let t_restore: () => void = () => {}
 const day = 86_400_000
 const now = Date.parse('2026-12-02T12:00:00Z')
 
@@ -16,7 +17,24 @@ test('tiers: an untiered scholarship plan is legacy (fails closed), standard pla
   assert.equal(planTier({ kind: null }), 'standard')
 })
 
-test('only the legacy plan is free of VAT, and its charge is the unchanged ₦2,031', () => {
+test('with VAT off (the default), every plan charges its price plus the Paystack fee only', () => {
+  const original = process.env.VAT_RATE
+  delete process.env.VAT_RATE
+  try {
+    assert.equal(planCharge({ kind: 'scholarship', scholarshipTier: 'legacy', price: 2000 }).total, 2031)
+    assert.equal(planCharge({ kind: 'scholarship', scholarshipTier: 'current', price: 3000 }).total, 3148)
+    assert.equal(planCharge({ kind: 'scholarship', scholarshipTier: 'coupon', price: 2500 }).vat, 0)
+    assert.equal(oneOffCharge(100_000).vat, 0)
+  } finally {
+    if (original === undefined) delete process.env.VAT_RATE
+    else process.env.VAT_RATE = original
+  }
+})
+
+test('with VAT_RATE=0.075, only the legacy plan is free of VAT, and its charge is the unchanged ₦2,031', () => {
+  const original = process.env.VAT_RATE
+  process.env.VAT_RATE = '0.075'
+  t_restore = () => { if (original === undefined) delete process.env.VAT_RATE; else process.env.VAT_RATE = original }
   assert.equal(planChargesVat({ kind: 'scholarship', scholarshipTier: 'legacy' }), false)
   assert.equal(planChargesVat({ kind: 'scholarship' }), false)
   for (const plan of [{ kind: 'scholarship', scholarshipTier: 'current' }, { kind: 'scholarship', scholarshipTier: 'coupon' }, { kind: 'standard' }]) assert.equal(planChargesVat(plan), true)
@@ -24,6 +42,7 @@ test('only the legacy plan is free of VAT, and its charge is the unchanged ₦2,
   assert.equal(planCharge({ kind: 'scholarship', scholarshipTier: 'current', price: 3000 }).total, 3376)
   assert.equal(planCharge({ kind: 'scholarship', scholarshipTier: 'coupon', price: 2500 }).total, 2830)
   assert.equal(oneOffCharge(100_000).total, 109_239)
+  t_restore()
 })
 
 const PRICES = { legacy: 2000, current: 2500, coupon: 2000 } as const
