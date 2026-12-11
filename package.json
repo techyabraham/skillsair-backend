@@ -38,6 +38,7 @@
     "content:lint": "node --loader ts-node/esm src/migrations/content-lint.ts",
     "seed:bonus-courses": "node --loader ts-node/esm src/migrations/seed-bonus-courses.ts",
     "seed:legal-pages": "node --loader ts-node/esm src/migrations/seed-legal-pages.ts",
+    "seed:guides": "node --loader ts-node/esm src/migrations/seed-guides.ts",
     "migrate:followups": "node --loader ts-node/esm src/migrations/migrate-followups-to-messages.ts",
     "lifecycle:dry-run": "node --loader ts-node/esm scripts/lifecycle-dry-run.ts",
     "emails:preview": "node --loader ts-node/esm scripts/emails-preview.ts",
