@@ -2,7 +2,7 @@
  * Creates DRAFT guides in the `posts` collection: the first articles for the website's guides hub
  * (skillsair.com/guides). Each one targets a question young Nigerians search for and links to the
  * matching school. Drafts are not public: review and edit each in Studio (Website → Posts), check
- * every fact still holds, then set Status to Published. Staging shows drafts, marked "Draft".
+ * every fact still holds, then set Status to Published. The guide then appears on the website.
  *
  * Existing slugs are never touched. Dry run by default; nothing is written without --execute.
  * Uses the first admin user as the author (the website shows "the SkillsAir team").
