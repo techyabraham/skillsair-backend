@@ -1,6 +1,7 @@
 import type { CollectionConfig } from 'payload'
 import { slugify } from '../utils/slugify.js'
 import { STUDIO_GROUP } from '../admin/studio-config.js'
+import { schoolPaths, siteRevalidateDeleteHook, siteRevalidateHook } from '../lib/site-revalidate.js'
 
 export const Categories: CollectionConfig = {
   slug: 'categories', labels: { singular: 'School', plural: 'Schools' },
@@ -8,6 +9,10 @@ export const Categories: CollectionConfig = {
     group: STUDIO_GROUP.website,
     useAsTitle: 'name',
     defaultColumns: ['name', 'slug', 'parent', 'updatedAt'],
+  },
+  hooks: {
+    afterChange: [siteRevalidateHook(schoolPaths)],
+    afterDelete: [siteRevalidateDeleteHook(schoolPaths)],
   },
   access: {
     read: () => true,
