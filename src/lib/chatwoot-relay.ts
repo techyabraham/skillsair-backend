@@ -9,7 +9,7 @@ import { logger } from './logger.js'
  * Templates (offer ready, payment help...) are still sent from here.
  */
 
-const TIMEOUT_MS = 8_000
+const TIMEOUT_MS = 4_000
 
 export function chatwootRelayUrl(): string | null {
   const url = (process.env.CHATWOOT_WHATSAPP_RELAY_URL ?? '').trim()
