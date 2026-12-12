@@ -1,0 +1,34 @@
+# Support chat API
+
+The support chat runs on a self-hosted Chatwoot (WhatsApp + website chat). An AI agent service, `skillsair-support-agent` (separate private repo), answers first and hands hard cases to the team. This backend gives that agent the few account facts a support reply needs, and relays WhatsApp to Chatwoot.
+
+## Settings
+
+| Variable | What it does |
+|---|---|
+| `SUPPORT_API_TOKEN` | Shared secret (≥ 32 random characters) the agent sends as `Authorization: Bearer …` to every agent route below. Unset = those routes answer 404. |
+| `CHATWOOT_WEBSITE_HMAC_TOKEN` | The website inbox's identity-validation token. Used only to sign `chat-identity`; never sent to browsers. |
+| `CHATWOOT_WHATSAPP_RELAY_URL` | The Chatwoot WhatsApp inbox's webhook URL. When set, see "WhatsApp relay". |
+
+## Agent routes (Bearer `SUPPORT_API_TOKEN`)
+
+Valid agent calls skip the general per-IP limit (the agent serves every chat from one server) and use their own budgets instead.
+
+- `GET /api/support/learner?phone=+234…` or `?userId=123` → `{ found: false }` or `{ found: true, learner }`. The learner summary has first name, a masked email (`ad****@gmail.com`), enrolments with progress, subscriptions (status, period end, card or monthly payment), the last 5 orders (reference, status, amount), certificates with verify links, certificate entitlements and dashboard links. It never has the full email, phone number, card details or Paystack codes.
+  - A phone number is matched through the applicant record's phone hash (user phone numbers are encrypted), then the lead's linked account or the account with the lead's email. Learners without an applicant record aren't found by phone; the agent then uses the email code.
+- `POST /api/support/login-link` `{ userId }` → emails the normal password-reset link to the account's own address. `{ sent: true }`, or `{ sent: false, reason }` (`too_many_requests`: 3 an hour per address, shared with Forgot password).
+- `POST /api/support/email-code/start` `{ email, conversationRef }` → if an account uses that email, emails a 6-digit code ("Support chat code" in the email editor). Same answer whether or not the account exists. At most 3 codes an hour per address and 5 per conversation.
+- `POST /api/support/email-code/check` `{ email, code, conversationRef }` → `{ verified: true, userId }` or `{ verified: false, reason: 'wrong' | 'expired' | 'locked' }`. A code works for 10 minutes, once, in the conversation that asked for it, and is gone after 5 wrong tries.
+
+## Website chat identity (signed-in learner)
+
+`GET /api/support/chat-identity` (the learner's normal access token) → `{ identifier: 'skillsair-user-<id>', identifierHash, name, email }`. The frontend passes these to `window.$chatwoot.setUser(identifier, { name, email, identifier_hash })` and calls `window.$chatwoot.reset()` on logout. Chatwoot marks the contact as verified; the agent shares account details only for verified contacts.
+
+## WhatsApp relay
+
+Meta sends a number's webhooks to one address. It stays `POST /api/whatsapp/webhook` here, so STOP/START opt-outs, lead logging and scoring keep working. With `CHATWOOT_WHATSAPP_RELAY_URL` set:
+
+- every signed delivery is passed on unchanged (same raw body and `X-Hub-Signature-256`) to Chatwoot, with one retry on a network or 5xx error;
+- this backend sends **no free-text WhatsApp replies** (no acknowledgements, quick-reply answers or FAQ assistant), because the agent and team in Chatwoot reply. Templates (offer ready, payment help, welcome…) are still sent from here when `WHATSAPP_ENABLED=true`.
+
+Switching the relay on: create the WhatsApp inbox in Chatwoot (manual setup, same phone number ID and access token), copy its webhook URL into `CHATWOOT_WHATSAPP_RELAY_URL`, and keep Meta's webhook pointing at this backend.

@@ -46,7 +46,7 @@ export const SETTINGS_COPY: Record<string, CopySlot> = {
 }
 
 const NAMES: Record<string, string> = {
-  'password-reset': 'Password reset', 'email-verification': 'Confirm your email', 'account-welcome': 'Welcome (account created)',
+  'password-reset': 'Password reset', 'support-code': 'Support chat code', 'email-verification': 'Confirm your email', 'account-welcome': 'Welcome (account created)',
   'account-enrolment': 'Enrolment confirmation', 'account-access-extended': 'Access extended', 'account-admin-enrolment': 'Enrolled by an admin', 'lead-daily-summary': 'Daily lead summary (internal)', 'quiz-result': 'Career Match quiz result', 'waitlist-open': 'Waitlisted career is open',
   A0: 'Scholarship offer', A1: 'Two questions everyone asks', A2: 'Why it’s ₦2,000 a month', A3: 'What the job is like', A4: '5 things in your offer',
   A5: 'Your seat is still open', A6: 'Scholarship closes in 2 days', A7: 'Closes tonight', W1: 'Scholarship open again',
@@ -107,6 +107,7 @@ export function whenSent(templateId: string): string {
 
 const ACCOUNT_WHEN: Record<string, string> = {
   'password-reset': 'When someone asks to reset their password.',
+  'support-code': 'When someone in the support chat (WhatsApp or website) asks about their account and must prove the email is theirs.',
   'email-verification': 'When someone needs to confirm their email address.',
   'account-welcome': 'When an account is created.',
   'account-enrolment': 'When someone is enrolled on a programme.',

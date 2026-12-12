@@ -11,6 +11,7 @@ import { getPayload, handleEndpoints } from 'payload'
 import { generalApiRateLimiter } from './src/lib/rate-limiter.js'
 import { securityHeaders } from './src/middleware/security-headers.js'
 import { logger } from './src/lib/logger.js'
+import { isSupportAgentToken } from './src/lib/support.js'
 
 await loadEnv()
 
@@ -61,8 +62,12 @@ app.use(
 )
 // Signed provider webhooks (Meta sends every delivery status) must not share the per-IP budget.
 const SIGNED_WEBHOOK_PATHS = new Set(['/api/whatsapp/webhook'])
+// The support agent calls from one server for every chat; its token-checked routes keep their own
+// budgets (src/endpoints/support). The learner-facing /api/support/chat-identity stays limited here.
+const SUPPORT_AGENT_PATHS = new Set(['/api/support/learner', '/api/support/login-link', '/api/support/email-code/start', '/api/support/email-code/check'])
 app.use((req: ExpressRequest, res: ExpressResponse, next: NextFunction) => {
   if (SIGNED_WEBHOOK_PATHS.has(req.path)) return next()
+  if (SUPPORT_AGENT_PATHS.has(req.path) && isSupportAgentToken(req.get('authorization') ?? null)) return next()
   return generalApiRateLimiter(req, res, next)
 })
 app.use(securityHeaders)
