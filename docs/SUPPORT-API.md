@@ -20,6 +20,9 @@ Valid agent calls skip the general per-IP limit (the agent serves every chat fro
 - `POST /api/support/email-code/start` `{ email, conversationRef }` → if an account uses that email, emails a 6-digit code ("Support chat code" in the email editor). Same answer whether or not the account exists. At most 3 codes an hour per address and 5 per conversation.
 - `POST /api/support/email-code/check` `{ email, code, conversationRef }` → `{ verified: true, userId }` or `{ verified: false, reason: 'wrong' | 'expired' | 'locked' }`. A code works for 10 minutes, once, in the conversation that asked for it, and is gone after 5 wrong tries.
 
+- `GET /api/support/programmes` → published programmes (title, slug, phone-friendly, page link) and the apply link.
+- `GET /api/support/offer?programme=<slug>[&userId=]` → today's price for that programme exactly as the offer page computes it (the learner's locked rate when `userId` is a verified learner): scholarship monthly price and total while a window is open, standard fee, closing date, start options, requirements, phone-friendliness. The certificate fee is left out on purpose.
+
 ## Website chat identity (signed-in learner)
 
 `GET /api/support/chat-identity` (the learner's normal access token) → `{ identifier: 'skillsair-user-<id>', identifierHash, name, email }`. The frontend passes these to `window.$chatwoot.setUser(identifier, { name, email, identifier_hash })` and calls `window.$chatwoot.reset()` on logout. Chatwoot marks the contact as verified; the agent shares account details only for verified contacts.

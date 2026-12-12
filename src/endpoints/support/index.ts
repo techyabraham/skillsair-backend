@@ -7,6 +7,7 @@ import { logger } from '../../lib/logger.js'
 import { checkRateLimit, canRequestPasswordReset, storePasswordResetToken } from '../../lib/redis.js'
 import { generateSecureToken, hashToken } from '../../utils/generate-code.js'
 import { passwordResetEmail, sendEmail, supportCodeEmail } from '../../lib/resend.js'
+import { buildOffer, findPublishedCourseBySlug, type OfferCourseDoc } from '../../lib/offers.js'
 import {
   buildLearnerSummary,
   chatIdentifier,
@@ -152,10 +153,79 @@ async function chatIdentityHandler(req: PayloadRequest): Promise<Response> {
   })
 }
 
+
+/** GET /api/support/programmes: every published programme the agent may talk about. */
+async function programmesHandler(req: PayloadRequest): Promise<Response> {
+  requireSupportAgent(req)
+  await agentBudget('catalog', 3000, 15 * 60)
+  const result = await req.payload.find({
+    collection: 'courses',
+    where: { status: { equals: 'published' } },
+    sort: 'title',
+    limit: 100,
+    depth: 1,
+    overrideAccess: true,
+  })
+  const programmes = (result.docs as unknown as OfferCourseDoc[]).map((course) => ({
+    title: course.title,
+    slug: course.slug,
+    phoneFriendly: Boolean(course.phoneFriendly),
+    url: `${FRONTEND_URL}/programmes/${course.slug}`,
+  }))
+  return sendSuccess({ programmes, applyUrl: `${FRONTEND_URL}/apply` })
+}
+
+const offerSchema = z.object({
+  programme: z.string().trim().min(1).max(120).regex(/^[a-z0-9-]+$/, 'Use the programme slug'),
+  userId: z.coerce.number().int().positive().optional(),
+})
+
+/**
+ * GET /api/support/offer?programme=<slug>[&userId=]: today's price for this programme, as the
+ * offer page would show it (the learner's locked rate when userId is a verified learner). The
+ * certificate fee is left out: it is only quoted to learners who have finished.
+ */
+async function offerHandler(req: PayloadRequest): Promise<Response> {
+  requireSupportAgent(req)
+  await agentBudget('catalog', 3000, 15 * 60)
+  const url = new URL(req.url ?? '', 'http://localhost')
+  const query = parseBody(offerSchema, {
+    programme: url.searchParams.get('programme') ?? undefined,
+    userId: url.searchParams.get('userId') ?? undefined,
+  })
+  const course = await findPublishedCourseBySlug(req.payload, query.programme)
+  if (!course) return sendSuccess({ found: false })
+  const offer = await buildOffer(req.payload, course, query.userId)
+  return sendSuccess({
+    found: true,
+    offer: {
+      programme: offer.programme,
+      school: offer.school,
+      url: `${FRONTEND_URL}/programmes/${offer.slug}`,
+      applyUrl: `${FRONTEND_URL}/apply`,
+      windowOpen: offer.windowOpen,
+      closesAt: offer.closesAt,
+      billing: offer.billing,
+      scholarshipMonthly: offer.windowOpen || offer.priceLocked ? { price: offer.price, total: offer.monthlyCharge?.total ?? null, vat: offer.monthlyCharge?.vat ?? 0, fee: offer.monthlyCharge?.fee ?? null } : null,
+      standardOnce: { price: offer.standardPrice, total: offer.standardCharge.total },
+      standardMonthly: offer.standardMonthlyCharge ? { price: offer.standardMonthlyCharge.price, total: offer.standardMonthlyCharge.total } : null,
+      priceLocked: offer.priceLocked,
+      startOptions: offer.startOptions.map((option) => option.label),
+      durationMonths: offer.durationMonths,
+      weeklyHours: offer.weeklyHours,
+      requirements: offer.requirements,
+      phoneFriendly: offer.phoneFriendly,
+      phoneFriendlyAlternatives: offer.phoneFriendlyAlternatives,
+    },
+  })
+}
+
 export const supportEndpoints: Endpoint[] = [
   { path: '/support/learner', method: 'get', handler: asyncHandler(learnerHandler) },
   { path: '/support/login-link', method: 'post', handler: asyncHandler(loginLinkHandler) },
   { path: '/support/email-code/start', method: 'post', handler: asyncHandler(codeStartHandler) },
   { path: '/support/email-code/check', method: 'post', handler: asyncHandler(codeCheckHandler) },
   { path: '/support/chat-identity', method: 'get', handler: asyncHandler(chatIdentityHandler) },
+  { path: '/support/programmes', method: 'get', handler: asyncHandler(programmesHandler) },
+  { path: '/support/offer', method: 'get', handler: asyncHandler(offerHandler) },
 ]
