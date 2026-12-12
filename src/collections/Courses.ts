@@ -7,6 +7,7 @@ import { courseAssessmentsEndpoint } from '../endpoints/assessments/index.js'
 import { STUDIO_GROUP } from '../admin/studio-config.js'
 import { copyFromCourse, lintErrors, lintProgrammeCopy } from '../lib/content-lint.js'
 import { bumpCourseCacheHook } from '../lib/cache.js'
+import { coursePaths, siteRevalidateDeleteHook, siteRevalidateHook } from '../lib/site-revalidate.js'
 
 const staffOnly = ({ req }: { req: PayloadRequest }) => req.user?.role === 'admin' || req.user?.role === 'instructor'
 
@@ -27,7 +28,9 @@ export const Courses: CollectionConfig = {
         return data
       },
     ],
-    afterChange: [bumpCourseCacheHook('id')],
+    // Refresh the public programme page straight away (and ping IndexNow via the website).
+    afterChange: [bumpCourseCacheHook('id'), siteRevalidateHook(coursePaths)],
+    afterDelete: [siteRevalidateDeleteHook(coursePaths)],
   },
   admin: {
     group: STUDIO_GROUP.learning,

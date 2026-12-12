@@ -2,6 +2,7 @@ import type { CollectionConfig } from 'payload'
 import { lexicalEditor } from '@payloadcms/richtext-lexical'
 import { slugify } from '../utils/slugify.js'
 import { STUDIO_GROUP } from '../admin/studio-config.js'
+import { guidePaths, siteRevalidateDeleteHook, siteRevalidateHook } from '../lib/site-revalidate.js'
 
 export const Posts: CollectionConfig = {
   slug: 'posts', labels: { singular: 'Post', plural: 'Posts' },
@@ -9,6 +10,11 @@ export const Posts: CollectionConfig = {
     group: STUDIO_GROUP.website,
     useAsTitle: 'title',
     defaultColumns: ['title', 'slug', 'status', 'author', 'updatedAt'],
+  },
+  // Posts are the website's guides (/guides). Publishing refreshes the page straight away.
+  hooks: {
+    afterChange: [siteRevalidateHook(guidePaths)],
+    afterDelete: [siteRevalidateDeleteHook(guidePaths)],
   },
   access: {
     read: ({ req }) => {
