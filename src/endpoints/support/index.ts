@@ -9,6 +9,8 @@ import { generateSecureToken, hashToken } from '../../utils/generate-code.js'
 import { passwordResetEmail, sendEmail, supportCodeEmail } from '../../lib/resend.js'
 import { buildOffer, findPublishedCourseBySlug, type OfferCourseDoc } from '../../lib/offers.js'
 import { verifyTransaction } from '../../lib/paystack.js'
+import { confirmPayment } from '../../lib/payment-confirm.js'
+import { certificatePrice } from '../../lib/pricing.js'
 import {
   buildLearnerSummary,
   chatIdentifier,
@@ -174,7 +176,7 @@ async function programmesHandler(req: PayloadRequest): Promise<Response> {
     phoneFriendly: Boolean(course.phoneFriendly),
     url: `${FRONTEND_URL}/programmes/${course.slug}`,
   }))
-  return sendSuccess({ programmes, applyUrl: `${FRONTEND_URL}/apply` })
+  return sendSuccess({ programmes, applyUrl: `${FRONTEND_URL}/apply`, certificateFee: certificatePrice() })
 }
 
 const offerSchema = z.object({
@@ -184,8 +186,8 @@ const offerSchema = z.object({
 
 /**
  * GET /api/support/offer?programme=<slug>[&userId=]: today's price for this programme, as the
- * offer page would show it (the learner's locked rate when userId is a verified learner). The
- * certificate fee is left out: it is only quoted to learners who have finished.
+ * offer page would show it (the learner's locked rate when userId is a verified learner), plus
+ * the certificate fee (quoted openly: optional, paid after finishing).
  */
 async function offerHandler(req: PayloadRequest): Promise<Response> {
   requireSupportAgent(req)
@@ -218,6 +220,7 @@ async function offerHandler(req: PayloadRequest): Promise<Response> {
       requirements: offer.requirements,
       phoneFriendly: offer.phoneFriendly,
       phoneFriendlyAlternatives: offer.phoneFriendlyAlternatives,
+      certificateFee: certificatePrice(),
     },
   })
 }
@@ -282,6 +285,19 @@ async function paymentHandler(req: PayloadRequest): Promise<Response> {
   })
 }
 
+/**
+ * POST /api/support/payment/confirm { reference }: when check_payment shows a payment that went
+ * through at Paystack (or on our side) but the learner has no access, this confirms it with
+ * Paystack and enrols them, the same way the checkout's own verification does.
+ */
+async function paymentConfirmHandler(req: PayloadRequest): Promise<Response> {
+  requireSupportAgent(req)
+  await agentBudget('payment-confirm', 300, 15 * 60)
+  const { reference } = parseBody(paymentSchema, await readJsonBody(req))
+  const result = await confirmPayment(req.payload, reference)
+  return sendSuccess(result)
+}
+
 export const supportEndpoints: Endpoint[] = [
   { path: '/support/learner', method: 'get', handler: asyncHandler(learnerHandler) },
   { path: '/support/login-link', method: 'post', handler: asyncHandler(loginLinkHandler) },
@@ -291,4 +307,5 @@ export const supportEndpoints: Endpoint[] = [
   { path: '/support/programmes', method: 'get', handler: asyncHandler(programmesHandler) },
   { path: '/support/offer', method: 'get', handler: asyncHandler(offerHandler) },
   { path: '/support/payment', method: 'get', handler: asyncHandler(paymentHandler) },
+  { path: '/support/payment/confirm', method: 'post', handler: asyncHandler(paymentConfirmHandler) },
 ]
