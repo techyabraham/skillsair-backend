@@ -8,6 +8,7 @@ import { checkRateLimit, canRequestPasswordReset, storePasswordResetToken } from
 import { generateSecureToken, hashToken } from '../../utils/generate-code.js'
 import { passwordResetEmail, sendEmail, supportCodeEmail } from '../../lib/resend.js'
 import { buildOffer, findPublishedCourseBySlug, type OfferCourseDoc } from '../../lib/offers.js'
+import { verifyTransaction } from '../../lib/paystack.js'
 import {
   buildLearnerSummary,
   chatIdentifier,
@@ -16,6 +17,7 @@ import {
   findUserByEmail,
   findUserIdByPhone,
   generateCode,
+  maskEmail,
   requireSupportAgent,
   storeEmailCode,
 } from '../../lib/support.js'
@@ -220,6 +222,66 @@ async function offerHandler(req: PayloadRequest): Promise<Response> {
   })
 }
 
+const paymentSchema = z.object({ reference: z.string().trim().regex(/^SAS-[a-z_]+-\d+-\d+$/, 'Not a SkillsAir payment reference') })
+
+/**
+ * GET /api/support/payment?reference=SAS-…: what happened to one payment, for the "my payment
+ * didn't go through" message the site pre-fills. Gives the status, the programme, whether the
+ * learner has access, and the account's masked email (so they know which account to log in with).
+ * When our order is still pending, Paystack is asked too: "paid at Paystack but not fulfilled"
+ * is the case a person must fix.
+ */
+async function paymentHandler(req: PayloadRequest): Promise<Response> {
+  requireSupportAgent(req)
+  await agentBudget('payment', 1200, 15 * 60)
+  const url = new URL(req.url ?? '', 'http://localhost')
+  const { reference } = parseBody(paymentSchema, { reference: url.searchParams.get('reference') ?? '' })
+  const orders = await req.payload.find({ collection: 'orders', where: { reference: { equals: reference } }, depth: 1, limit: 1, overrideAccess: true })
+  const order = orders.docs[0] as unknown as
+    | { status: string; type: string; amount: number; createdAt?: string; paidAt?: string; course?: unknown; user?: unknown }
+    | undefined
+  if (!order) return sendSuccess({ found: false })
+
+  const courseId = order.course && typeof order.course === 'object' ? Number((order.course as { id: number }).id) : Number(order.course) || null
+  const programme = order.course && typeof order.course === 'object' ? String((order.course as { title?: string }).title ?? '') || null : null
+  const userId = order.user && typeof order.user === 'object' ? Number((order.user as { id: number }).id) : Number(order.user) || null
+  const userEmail = order.user && typeof order.user === 'object' ? String((order.user as { email?: string }).email ?? '') : ''
+
+  let hasAccess: boolean | null = null
+  if (userId && courseId) {
+    const enrolments = await req.payload.find({
+      collection: 'enrollments',
+      where: { and: [{ student: { equals: userId } }, { course: { equals: courseId } }, { status: { in: ['active', 'completed'] } }] },
+      limit: 1,
+      depth: 0,
+      overrideAccess: true,
+    })
+    hasAccess = enrolments.docs.length > 0
+  }
+
+  let gatewayStatus: string | null = null
+  if (order.status === 'pending') {
+    gatewayStatus = await verifyTransaction(reference)
+      .then((result) => String(result.data?.status ?? 'unknown'))
+      .catch(() => 'unknown')
+  }
+
+  return sendSuccess({
+    found: true,
+    payment: {
+      status: order.status,
+      gatewayStatus,
+      type: order.type,
+      programme,
+      amountNaira: Number(order.amount ?? 0),
+      createdAt: order.createdAt ?? null,
+      paidAt: order.paidAt ?? null,
+      hasAccess,
+      accountEmail: userEmail ? maskEmail(userEmail) : null,
+    },
+  })
+}
+
 export const supportEndpoints: Endpoint[] = [
   { path: '/support/learner', method: 'get', handler: asyncHandler(learnerHandler) },
   { path: '/support/login-link', method: 'post', handler: asyncHandler(loginLinkHandler) },
@@ -228,4 +290,5 @@ export const supportEndpoints: Endpoint[] = [
   { path: '/support/chat-identity', method: 'get', handler: asyncHandler(chatIdentityHandler) },
   { path: '/support/programmes', method: 'get', handler: asyncHandler(programmesHandler) },
   { path: '/support/offer', method: 'get', handler: asyncHandler(offerHandler) },
+  { path: '/support/payment', method: 'get', handler: asyncHandler(paymentHandler) },
 ]

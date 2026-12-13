@@ -22,6 +22,7 @@ Valid agent calls skip the general per-IP limit (the agent serves every chat fro
 
 - `GET /api/support/programmes` → published programmes (title, slug, phone-friendly, page link) and the apply link.
 - `GET /api/support/offer?programme=<slug>[&userId=]` → today's price for that programme exactly as the offer page computes it (the learner's locked rate when `userId` is a verified learner): scholarship monthly price and total while a window is open, standard fee, closing date, start options, requirements, phone-friendliness. The certificate fee is left out on purpose.
+- `GET /api/support/payment?reference=SAS-…` → for the "my payment didn't go through" message the site pre-fills: `{ found: false }`, or the order's status, the programme, the amount, whether the learner now has access, and the account's masked email. While our order is still pending, Paystack is asked too (`gatewayStatus`), so "paid at Paystack but not fulfilled" shows up for a person to fix.
 
 ## Website chat identity (signed-in learner)
 
