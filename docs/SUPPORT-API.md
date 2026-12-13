@@ -24,6 +24,15 @@ Valid agent calls skip the general per-IP limit (the agent serves every chat fro
 - `GET /api/support/offer?programme=<slug>[&userId=]` → today's price for that programme exactly as the offer page computes it (the learner's locked rate when `userId` is a verified learner): scholarship monthly price and total while a window is open, standard fee, closing date, start options, requirements, phone-friendliness. It also gives the certificate fee (`certificateFee`, from `CERTIFICATE_PRICE_NGN`, default ₦10,000), which the agent quotes openly when asked.
 - `GET /api/support/payment?reference=SAS-…` → for the "my payment didn't go through" message the site pre-fills: `{ found: false }`, or the order's status, the programme, the amount, whether the learner now has access, and the account's masked email. While our order is still pending, Paystack is asked too (`gatewayStatus`), so "paid at Paystack but not fulfilled" shows up for a person to fix.
 - `POST /api/support/payment/confirm` `{ reference }` → for a payment that went through but gave no access: confirms it with Paystack (reference, amount and currency must match, exactly as the checkout's own verification) and enrols the learner. `{ outcome: 'already_active' | 'fulfilled_now' | 'not_paid' | 'mismatch' | 'not_found' }`. Paystack is the only proof accepted; a receipt screenshot never enrols anyone. Safe to repeat.
+- `POST /api/support/enrol` `{ firstName, lastName, email, phone?, programme, startMonth?, conversationRef }` → enrolment inside the chat (`src/lib/chat-enrol.ts`):
+  - It finds the account with that email or creates one (random password; the learner sets their own from the reset email). It links or creates the applicant record.
+  - It prices the scholarship monthly plan exactly as checkout does (bank-transfer billing, Paystack fee included), or the learner's next month on a month-by-month plan.
+  - It asks Paystack for a **Pay with Transfer** account number for this one order, valid 6 hours.
+  - Returns `{ started: true, reference, accountNumber, accountName, bankName, amountNaira, expiresAt, programme, startsAt, renewal, newAccount, userId, accountEmail }`, or `{ started: false, reason: unknown_programme | no_monthly_plan | already_enrolled | not_allowed, message? }`.
+  - Paying the exact amount fires `charge.success` for the reference, and the existing Paystack webhook enrols them. This endpoint grants nothing.
+  - Orders are marked `channel: support_chat` in their metadata.
+  - Budgets: 4 an hour per email, 6 an hour per conversation.
+  - **Paystack may need to switch on Pay with Transfer through the Charge API for the integration:** ask support@paystack.com. Until then this answers with an error, and the agent falls back to the website checkout link.
 
 ## Website chat identity (signed-in learner)
 

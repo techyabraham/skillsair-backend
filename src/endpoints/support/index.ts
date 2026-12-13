@@ -11,6 +11,7 @@ import { buildOffer, findPublishedCourseBySlug, type OfferCourseDoc } from '../.
 import { verifyTransaction } from '../../lib/paystack.js'
 import { confirmPayment } from '../../lib/payment-confirm.js'
 import { certificatePrice } from '../../lib/pricing.js'
+import { startChatEnrolment } from '../../lib/chat-enrol.js'
 import {
   buildLearnerSummary,
   chatIdentifier,
@@ -298,6 +299,48 @@ async function paymentConfirmHandler(req: PayloadRequest): Promise<Response> {
   return sendSuccess(result)
 }
 
+const enrolSchema = z.object({
+  firstName: z.string().trim().min(1).max(100),
+  lastName: z.string().trim().min(1).max(100),
+  email: z.string().trim().email().max(254),
+  phone: z.string().trim().min(7).max(20).optional(),
+  programme: z.string().trim().min(1).max(120).regex(/^[a-z0-9-]+$/, 'Use the programme slug'),
+  startMonth: z.string().trim().regex(/^(now|\d{4}-\d{2})$/).optional(),
+  conversationRef: z.string().trim().min(1).max(100),
+})
+
+/** Answers the agent can explain, instead of a generic error. */
+const ENROL_REFUSALS: Record<string, string> = {
+  unknown_programme: 'unknown_programme',
+  no_monthly_plan: 'no_monthly_plan',
+  already_owned: 'already_enrolled',
+  transfer_unavailable: 'transfer_unavailable',
+}
+
+/**
+ * POST /api/support/enrol { firstName, lastName, email, phone?, programme, startMonth?, conversationRef }:
+ * finds or creates the learner, prices their scholarship monthly plan as checkout does, and returns a
+ * one-off Paystack account number for this payment. See lib/chat-enrol.ts.
+ */
+async function enrolHandler(req: PayloadRequest): Promise<Response> {
+  requireSupportAgent(req)
+  await agentBudget('enrol', 600, 15 * 60)
+  const body = parseBody(enrolSchema, await readJsonBody(req))
+  await agentBudget('enrol-email', 4, 60 * 60, body.email.toLowerCase())
+  await agentBudget('enrol-conversation', 6, 60 * 60, body.conversationRef)
+  try {
+    return sendSuccess({ started: true, ...(await startChatEnrolment(req.payload, body)) })
+  } catch (err) {
+    if (err instanceof AppError) {
+      const known = ENROL_REFUSALS[err.message]
+      if (known) return sendSuccess({ started: false, reason: known })
+      // Guards from checkout (an existing plan, a missing prerequisite...) carry a learner-facing message.
+      if (err.code === 'VALIDATION_ERROR' || err.code === 'ALREADY_EXISTS') return sendSuccess({ started: false, reason: 'not_allowed', message: err.message })
+    }
+    throw err
+  }
+}
+
 export const supportEndpoints: Endpoint[] = [
   { path: '/support/learner', method: 'get', handler: asyncHandler(learnerHandler) },
   { path: '/support/login-link', method: 'post', handler: asyncHandler(loginLinkHandler) },
@@ -308,4 +351,5 @@ export const supportEndpoints: Endpoint[] = [
   { path: '/support/offer', method: 'get', handler: asyncHandler(offerHandler) },
   { path: '/support/payment', method: 'get', handler: asyncHandler(paymentHandler) },
   { path: '/support/payment/confirm', method: 'post', handler: asyncHandler(paymentConfirmHandler) },
+  { path: '/support/enrol', method: 'post', handler: asyncHandler(enrolHandler) },
 ]

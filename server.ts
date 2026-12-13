@@ -64,7 +64,7 @@ app.use(
 const SIGNED_WEBHOOK_PATHS = new Set(['/api/whatsapp/webhook'])
 // The support agent calls from one server for every chat; its token-checked routes keep their own
 // budgets (src/endpoints/support). The learner-facing /api/support/chat-identity stays limited here.
-const SUPPORT_AGENT_PATHS = new Set(['/api/support/learner', '/api/support/login-link', '/api/support/email-code/start', '/api/support/email-code/check', '/api/support/programmes', '/api/support/offer', '/api/support/payment', '/api/support/payment/confirm'])
+const SUPPORT_AGENT_PATHS = new Set(['/api/support/learner', '/api/support/login-link', '/api/support/email-code/start', '/api/support/email-code/check', '/api/support/programmes', '/api/support/offer', '/api/support/payment', '/api/support/payment/confirm', '/api/support/enrol'])
 app.use((req: ExpressRequest, res: ExpressResponse, next: NextFunction) => {
   if (SIGNED_WEBHOOK_PATHS.has(req.path)) return next()
   if (SUPPORT_AGENT_PATHS.has(req.path) && isSupportAgentToken(req.get('authorization') ?? null)) return next()
