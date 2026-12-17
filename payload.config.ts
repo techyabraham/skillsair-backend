@@ -113,6 +113,7 @@ import { emailEditorEndpoints } from './src/endpoints/email/editor.js'
 import { myPlansEndpoint, studioPlanResetEndpoint } from './src/endpoints/courses/plan.js'
 import { updateCardEndpoint } from './src/endpoints/billing/update-card.js'
 import { whatsappVerifyEndpoint, whatsappWebhookEndpoint } from './src/endpoints/whatsapp/webhook.js'
+import { supportEndpoints } from './src/endpoints/support/index.js'
 
 import { graphQLQueries } from './src/lib/graphql-extensions.js'
 
@@ -360,6 +361,7 @@ export default buildConfig(mountPrefixedEndpoints({
     updateCardEndpoint,
     myPlansEndpoint,
     studioPlanResetEndpoint,
+    ...supportEndpoints,
   ],
   graphQL: {
     queries: graphQLQueries,

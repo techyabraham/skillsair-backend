@@ -6,6 +6,8 @@ import type {
   PaystackInitializeRequest,
   PaystackInitializeResponse,
   PaystackVerifyResponse,
+  PaystackTransferChargeRequest,
+  PaystackTransferChargeResponse,
 } from '../types/paystack.js'
 import { logger } from './logger.js'
 
@@ -196,6 +198,16 @@ export async function initializeTransaction(
     method: 'POST',
     body: JSON.stringify(payload),
   })
+}
+
+/**
+ * Pay with Transfer through the Charge API: Paystack makes an account number for this one payment,
+ * valid 15 minutes to 8 hours. A transfer of the exact amount fires charge.success for our
+ * reference, so the existing webhook fulfils it. Paystack may need to switch this on for the
+ * integration (support@paystack.com).
+ */
+export async function createTransferCharge(request: PaystackTransferChargeRequest): Promise<PaystackTransferChargeResponse> {
+  return paystackRequest<PaystackTransferChargeResponse>('/charge', { method: 'POST', body: JSON.stringify(request) })
 }
 
 export async function verifyTransaction(reference: string): Promise<PaystackVerifyResponse> {
