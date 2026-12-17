@@ -5,6 +5,7 @@ import type { NextFunction, Request as ExpressRequest, Response as ExpressRespon
 import helmet from 'helmet'
 import cors from 'cors'
 import { Readable } from 'node:stream'
+import path from 'node:path'
 import { loadEnv } from 'payload/node'
 import { getPayload, handleEndpoints } from 'payload'
 
@@ -85,6 +86,20 @@ if (APP_ROLE === 'worker') {
     res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'This is the worker; the API runs on the API service.' } })
   })
 }
+
+// Pulse, the owner's live numbers app (docs/PULSE.md): static files at /pulse/. The page and its
+// service worker are always revalidated, so a new release reaches installed phones straight away.
+const PULSE_DIR = path.resolve(process.cwd(), 'pulse-app')
+app.use(
+  '/pulse',
+  express.static(PULSE_DIR, {
+    index: 'index.html',
+    setHeaders(res, file) {
+      const fresh = /\.(html|webmanifest)$|sw\.js$/.test(file)
+      res.setHeader('Cache-Control', fresh ? 'no-cache' : 'public, max-age=86400')
+    },
+  }),
+)
 
 function buildFetchHeaders(expressReq: ExpressRequest): Headers {
   const headers = new Headers()

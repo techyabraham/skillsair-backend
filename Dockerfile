@@ -17,6 +17,7 @@ WORKDIR /app
 COPY package*.json ./
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist
+COPY --from=builder /app/pulse-app ./pulse-app
 COPY --from=builder /app/tsconfig.json ./tsconfig.json
 ENV PAYLOAD_CONFIG_PATH=/app/dist/payload.config.js
 ENV NODE_ENV=production
