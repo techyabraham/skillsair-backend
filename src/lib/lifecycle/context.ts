@@ -173,6 +173,8 @@ export interface MessageData {
   phoneFriendlyList: string
   // Links
   offerUrl: string
+  /** The offer link that also opens the website chat with Imisi's greeting (null without a programme). */
+  chatUrl: string | null
   checkoutUrl: string
   resumeCheckoutUrl: string
   waitlistUrl: string
@@ -453,6 +455,7 @@ export async function buildMessageData(payload: Payload, person: LoadedPerson, s
     phoneFriendly: Boolean(course?.phoneFriendly),
     phoneFriendlyList,
     offerUrl: resumeCode ? site(`/r/${resumeCode}`) : slug ? site(`/apply/offer?programme=${encodeURIComponent(slug)}`) : site('/apply'),
+    chatUrl: resumeCode ? site(`/r/${resumeCode}?imisi=1`) : slug ? site(`/apply/offer?programme=${encodeURIComponent(slug)}&imisi=1`) : null,
     checkoutUrl: slug ? site(`/checkout?course=${encodeURIComponent(slug)}`) : site('/schools'),
     resumeCheckoutUrl: slug ? site(`/checkout?course=${encodeURIComponent(slug)}`) : site('/dashboard/subscription'),
     waitlistUrl: resumeCode ? site(`/r/${resumeCode}`) : slug ? site(`/apply/offer?programme=${encodeURIComponent(slug)}`) : site('/apply'),

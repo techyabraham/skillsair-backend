@@ -286,7 +286,7 @@ export const A6 = lifecycleEmail({
     after: { label: 'After the deadline', default: "After the deadline, it's the standard fee: {{standardFee}}." },
     nudge: { label: 'Closing line', default: "If you've been meaning to start, this is the moment." },
     ctaLabel: { label: 'Button', kind: 'button', default: 'Lock in {{monthly}}' },
-    ps: { label: 'P.S.', kind: 'ps', default: "Stuck on something? Reply to this email or WhatsApp me. I'll help you finish today." },
+    ps: { label: 'P.S.', kind: 'ps', default: "Stuck on something? Reply to this email or chat with me on the website (link below). I'll help you finish today." },
   },
   subject: (_d, c) => c.subject(),
   preheader: (_d, c) => c.preheader(),
