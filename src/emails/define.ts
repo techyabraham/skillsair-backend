@@ -134,12 +134,14 @@ export function defineEmail<T, K extends string = string>(definition: EmailDefin
     const button = body.button
       ? { ...body.button, url: withUtm(body.button.url, definition.kind, definition.track, definition.stepId) }
       : undefined
+    const chat = body.chat ? { ...body.chat, url: withUtm(body.chat.url, definition.kind, definition.track, `${definition.stepId}-chat`) } : undefined
     return {
       kind: definition.kind,
       subject: (alternative?.subject ?? definition.subject)(data, c),
       preheader: (alternative?.preheader ?? definition.preheader)(data, c),
       ...body,
       button,
+      chat,
       ...(definition.kind === 'transactional' ? {} : links),
     }
   }

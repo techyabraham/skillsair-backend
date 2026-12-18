@@ -33,6 +33,12 @@ export const SHARED_COPY = {
   priceTodayClosed: { label: 'Today’s price, window closed (graduates)', default: "Right now it's the standard fee, {{standardFee}}, or you can wait for the next Access Scholarship window.", required: ['standardFee'] },
   progressLine: { label: 'Progress line (receipts and account emails)', default: "You're {{progressPercent}}% through.", help: 'Shown only when they have started.' },
   receiptHeading: { label: 'Receipt heading', default: '**Receipt**' },
+  chatLine: {
+    label: 'Chat with Imisi line (emails before the first payment)',
+    default: 'Prefer to chat? Chat with Imisi on the website. You get an answer straight away, day or night.',
+    help: 'Shown under the sign-off. The words in "Chat link words" become the link that opens the website chat.',
+  },
+  chatLink: { label: 'Chat link words', default: 'Chat with Imisi', help: 'Must appear in the line above to be linked; otherwise the link is added at the end.' },
 } satisfies Record<string, CopySlot>
 
 export type SharedKey = keyof typeof SHARED_COPY
@@ -77,6 +83,7 @@ export const SAMPLE: MessageData = {
   phoneFriendly: true,
   phoneFriendlyList: 'Smartphone Videography and Content Creation, Mobile Graphics Design, Data Analysis, Product Management',
   offerUrl: 'https://skillsair.com/r/ABC123',
+  chatUrl: 'https://skillsair.com/r/ABC123?imisi=1',
   checkoutUrl: 'https://skillsair.com/checkout?course=data-analysis',
   resumeCheckoutUrl: 'https://skillsair.com/checkout?course=data-analysis',
   waitlistUrl: 'https://skillsair.com/r/ABC123',
@@ -169,8 +176,22 @@ export const SAMPLE: MessageData = {
   },
 }
 
+const CHAT_TRACKS = new Set(['A', 'Apost', 'B'])
+
 export function lifecycleEmail<K extends string = never>(
   definition: Omit<EmailDefinition<MessageData, K>, 'sample' | 'vars' | 'varDocs'> & { sample?: Partial<MessageData> },
 ): LifecycleTemplate {
-  return defineEmail<MessageData, K>({ ...definition, vars: lifecycleVars, varDocs: LIFECYCLE_VAR_DOCS, sample: { ...SAMPLE, ...(definition.sample ?? {}) } })
+  const body = definition.body
+  // Before the first payment (tracks A, Apost and B): every email offers "Chat with Imisi", which opens
+  // the website chat with Imisi's greeting, as a personal follow-up would.
+  const withChat =
+    body && CHAT_TRACKS.has(definition.track)
+      ? (data: MessageData, c: Parameters<typeof body>[1]) => {
+          const result = body(data, c)
+          if (!data.chatUrl || result.chat) return result
+          const words = phrases(data)
+          return { ...result, chat: { url: data.chatUrl, text: words.chatLine(), link: words.chatLink() } }
+        }
+      : body
+  return defineEmail<MessageData, K>({ ...definition, body: withChat, vars: lifecycleVars, varDocs: LIFECYCLE_VAR_DOCS, sample: { ...SAMPLE, ...(definition.sample ?? {}) } })
 }

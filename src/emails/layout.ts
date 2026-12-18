@@ -26,6 +26,11 @@ export interface EmailBody {
   blocks: Block[]
   button?: EmailButton
   ps?: string
+  /**
+   * "Prefer to chat? Chat with Imisi …": a line under the sign-off whose `link` words open the
+   * website chat with Imisi's greeting (`url`). The words come from the shared phrases.
+   */
+  chat?: { url: string; text: string; link: string }
 }
 
 export interface FooterLinks {
@@ -67,6 +72,14 @@ function inline(text: string): string {
 }
 
 const plain = (text: string) => text.replace(/\*\*(.+?)\*\*/g, '$1')
+
+/** The chat line with its link words linked (or the link added at the end if the words were edited out). */
+function chatHtml(chat: NonNullable<EmailBody['chat']>): string {
+  const text = inline(chat.text)
+  const words = escapeHtml(chat.link)
+  const anchor = `<a href="${escapeHtml(chat.url)}" style="color:${CTA};font-weight:600;">${words}</a>`
+  return words && text.includes(words) ? text.replace(words, anchor) : `${text} ${anchor}`
+}
 
 /**
  * Adds utm_source=email&utm_medium={kind}&utm_campaign={track}&utm_content={stepId} to links
@@ -148,6 +161,7 @@ export function renderHtml(input: LayoutInput): string {
         <a href="${escapeHtml(input.button.url)}" style="display:inline-block;min-height:44px;line-height:44px;padding:0 24px;font-size:16px;font-weight:600;color:#ffffff;text-decoration:none;border-radius:8px;font-family:${FONT};">${escapeHtml(input.button.label)}</a>
       </td></tr></table>`
     : ''
+  const chatLine = input.chat ? `<p style="margin:0 0 20px;font-size:15px;line-height:1.5;color:${INK};">${chatHtml(input.chat)}</p>` : ''
   const ps = input.ps ? `<p style="margin:0 0 16px;font-size:16px;line-height:1.6;color:${INK};"><strong>P.S.</strong> ${inline(input.ps)}</p>` : ''
   const fallbackLink = input.button
     ? `<p style="margin:0 0 16px;font-size:13px;line-height:1.5;color:${MUTED};">Button not working? Use this link: <a href="${escapeHtml(input.button.url)}" style="color:${CTA};word-break:break-all;">${escapeHtml(input.button.url)}</a></p>`
@@ -174,6 +188,7 @@ ${preheader}
         ${button}
         <p style="margin:0 0 4px;font-size:16px;line-height:1.6;color:${INK};">${escapeHtml(signOffName())}</p>
         <p style="margin:0 0 20px;font-size:14px;line-height:1.5;color:${MUTED};">${escapeHtml(signOffHelp())}</p>
+        ${chatLine}
         ${ps}
         ${fallbackLink}
       </td></tr>
@@ -189,6 +204,7 @@ export function renderText(input: LayoutInput): string {
   const parts = input.blocks.map(blockText)
   if (input.button) parts.push(`${input.button.label}: ${input.button.url}`)
   parts.push(`${signOffName()}\n${signOffHelp()}`)
+  if (input.chat) parts.push(`${plain(input.chat.text)} ${input.chat.url}`)
   if (input.ps) parts.push(`P.S. ${plain(input.ps)}`)
   const footer: string[] = []
   if (input.kind === 'transactional') {

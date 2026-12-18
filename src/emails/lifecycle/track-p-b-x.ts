@@ -263,7 +263,7 @@ export const B2 = lifecycleEmail({
         'Prefer it to renew by itself? Choose Paystack and pay with a debit card that’s enabled for online payments. Someone else paying can use their own card; agree the monthly charge with them first.',
       ].join('\n'),
     },
-    stuck: { label: 'Stuck?', default: "Stuck? Reply here or WhatsApp me on +234 818 212 6524 and tell me what happened. I'll walk you through it." },
+    stuck: { label: 'Stuck?', default: "Stuck? Reply here or chat with me on the website (link below) and tell me what happened. I'll walk you through it." },
     ctaLabel: { label: 'Button', kind: 'button', default: 'Finish my payment' },
     ps: { label: 'P.S.', kind: 'ps', default: "You can cancel anytime from your dashboard, and there's a 24-hour refund once you've tried a chapter or 5 lessons." },
   },
