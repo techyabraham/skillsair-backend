@@ -16,6 +16,32 @@
   <link rel="stylesheet" href="app.css">
 </head>
 <body>
+  <!-- Install: shown only when Pulse can be installed and isn't yet -->
+  <aside id="install" class="install" aria-labelledby="install-title" hidden>
+    <img src="icons/icon-192.png" alt="" width="44" height="44">
+    <div class="install-text">
+      <p id="install-title"><strong>Install Pulse</strong></p>
+      <p>Open your numbers from your Home Screen, like any app.</p>
+    </div>
+    <div class="install-actions">
+      <button id="install-btn" class="primary small">Install Pulse</button>
+      <button id="install-later" class="quiet small">Not now</button>
+    </div>
+  </aside>
+
+  <div id="ios-sheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="ios-title" hidden>
+    <div class="sheet-card">
+      <h2 id="ios-title">Install Pulse on iPhone</h2>
+      <ol>
+        <li>Tap <span class="share-glyph" aria-label="Share"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M12 3v12M7.5 7.5 12 3l4.5 4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 11H6a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span> <strong>Share</strong> in Safari’s toolbar.</li>
+        <li>Scroll down and tap <strong>Add to Home Screen</strong>.</li>
+        <li>Tap <strong>Add</strong>, then open Pulse from your Home Screen.</li>
+      </ol>
+      <p class="sheet-note">Enrolment alerts on iPhone only work from the Home Screen app.</p>
+      <button id="ios-done" class="primary">Got it</button>
+    </div>
+  </div>
+
   <!-- Sign in -->
   <main id="signin" class="signin" hidden>
     <div class="brand">
@@ -91,6 +117,7 @@
     </section>
 
     <footer class="foot">
+      <button id="install-footer" class="quiet" hidden>Install Pulse</button>
       <button id="signout" class="quiet">Sign out</button>
     </footer>
   </main>

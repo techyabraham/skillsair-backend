@@ -224,7 +224,7 @@ async function syncAlertsUi(key) {
   const on = $('#alerts-on'), off = $('#alerts-off'), test = $('#alerts-test'), text = $('#alerts-text')
   const supported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window
   if (isIos && !isStandalone) {
-    text.textContent = 'On iPhone, alerts work once Pulse is on your Home Screen: tap Share, then Add to Home Screen, and open Pulse from there.'
+    text.textContent = 'On iPhone, alerts work once Pulse is on your Home Screen. Tap Install Pulse to see how.'
     on.hidden = true; off.hidden = true; test.hidden = true
     return
   }
@@ -288,6 +288,65 @@ async function alertsTest() {
     if (err.message !== 'signed out') toast(`<strong>Test alert failed</strong>${escapeHtml(err.message)}`)
   }
 }
+
+/* ---------------------------------------------------------------- install */
+
+// Android/desktop Chrome fire beforeinstallprompt, which we hold and replay from our own button.
+// iPhone has no install prompt, so the button opens the Share → Add to Home Screen steps.
+const INSTALL_LATER = 'pulse.installLater'
+const LATER_MS = 3 * 24 * 3600 * 1000
+let installPrompt = null
+
+const installed = () => isStandalone
+const canInstall = () => !installed() && (Boolean(installPrompt) || isIos)
+function laterActive() {
+  try { return Date.now() - Number(localStorage.getItem(INSTALL_LATER) || 0) < LATER_MS } catch { return false }
+}
+
+function syncInstallUi() {
+  const available = canInstall()
+  $('#install').hidden = !available || laterActive()
+  $('#install-footer').hidden = !available
+}
+
+async function install() {
+  if (installPrompt) {
+    const prompt = installPrompt
+    installPrompt = null
+    prompt.prompt()
+    const { outcome } = await prompt.userChoice.catch(() => ({ outcome: 'dismissed' }))
+    if (outcome === 'accepted') toast('<strong>Installing Pulse</strong>You’ll find it on your Home Screen.')
+    syncInstallUi()
+    return
+  }
+  if (isIos) {
+    $('#ios-sheet').hidden = false
+    $('#ios-done').focus()
+  }
+}
+
+window.addEventListener('beforeinstallprompt', (event) => {
+  event.preventDefault()
+  installPrompt = event
+  syncInstallUi()
+})
+window.addEventListener('appinstalled', () => {
+  installPrompt = null
+  $('#install').hidden = true
+  $('#install-footer').hidden = true
+  toast('<strong>Pulse installed</strong>Open it from your Home Screen.')
+})
+$('#install-btn').addEventListener('click', install)
+$('#install-footer').addEventListener('click', install)
+$('#install-later').addEventListener('click', () => {
+  try { localStorage.setItem(INSTALL_LATER, String(Date.now())) } catch { /* private mode */ }
+  $('#install').hidden = true
+})
+const closeSheet = () => { $('#ios-sheet').hidden = true }
+$('#ios-done').addEventListener('click', closeSheet)
+$('#ios-sheet').addEventListener('click', (event) => { if (event.target === event.currentTarget) closeSheet() })
+document.addEventListener('keydown', (event) => { if (event.key === 'Escape') closeSheet() })
+syncInstallUi()
 
 /* ---------------------------------------------------------------- start */
 

@@ -43,10 +43,12 @@ enrolments and transfer renewals from `orders`, registrations from `leads` and `
    Use different keys for staging and production. Changing the keys later means turning alerts
    off and on again on each phone.
 3. Deploy, then run `npm run migrate` in the migration runner.
-4. On your phone, open `/pulse/`, sign in with your admin account, then:
-   - **Android (Chrome):** tap *Install app* (or ⋮ → Add to Home screen), then *Turn on alerts*.
-   - **iPhone (iOS 16.4+):** Safari → Share → *Add to Home Screen*, open Pulse from the Home Screen,
-     then *Turn on alerts*. iPhone only delivers web push to Home Screen apps.
+4. On your phone, open `/pulse/`, sign in with your admin account, then tap **Install Pulse**
+   (the strip at the top, or the button above *Sign out*):
+   - **Android (Chrome):** the one-tap install dialog opens.
+   - **iPhone (iOS 16.4+):** a sheet shows Safari → Share → *Add to Home Screen*. Open Pulse from
+     the Home Screen; iPhone only delivers web push to Home Screen apps.
+   Then tap *Turn on alerts*. The install strip hides once installed; *Not now* hides it for 3 days.
 5. Tap *Send a test alert* to check.
 
 Without the VAPID keys the numbers still update live; only alerts are off.
