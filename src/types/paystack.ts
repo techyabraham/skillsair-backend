@@ -132,3 +132,28 @@ export interface PaystackTransferEventData extends PaystackTransferData {
 }
 
 export type PaystackTransferEventName = 'transfer.success' | 'transfer.failed' | 'transfer.reversed'
+
+/** POST /charge with bank_transfer: a temporary account number tied to one transaction (Pay with Transfer). */
+export interface PaystackTransferChargeRequest {
+  email: string
+  amount: number
+  reference: string
+  bank_transfer: { account_expires_at: string }
+  metadata: Record<string, unknown>
+}
+
+export interface PaystackTransferChargeData {
+  reference: string
+  status: string
+  display_text?: string
+  account_name: string
+  account_number: string
+  bank: { name: string; slug?: string; id?: number }
+  account_expires_at: string
+}
+
+export interface PaystackTransferChargeResponse {
+  status: boolean
+  message: string
+  data: PaystackTransferChargeData
+}

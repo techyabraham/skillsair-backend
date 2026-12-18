@@ -18,6 +18,7 @@ import {
 } from '../../lib/leads.js'
 import { resumeUrl } from '../../lib/lead-messaging.js'
 import { assistantEnabled, assistantReply } from '../../lib/ai-assistant.js'
+import { chatwootRelayEnabled, relayToChatwoot } from '../../lib/chatwoot-relay.js'
 import { buildOffer, type OfferCourseDoc } from '../../lib/offers.js'
 import {
   howItWorksReply,
@@ -201,7 +202,8 @@ ${STOP_EMAIL_PREFS_LINE}${preferencesUrl({ type: 'lead', id: lead.id })}`
     Object.assign(data, scoreLeadEvent(lead, { type: 'free_text' }))
     // Optional assistant (off by default): answers from the FAQ facts, capped per lead per day.
     const aiRepliesToday = followUps.filter((item) => item.key === 'ai_reply' && now.getTime() - new Date(item.sentAt).getTime() < AI_WINDOW_MS).length
-    if (assistantEnabled() && text && aiRepliesToday < AI_DAILY_CAP) {
+    // With the Chatwoot relay on, the support agent answers instead.
+    if (!chatwootRelayEnabled() && assistantEnabled() && text && aiRepliesToday < AI_DAILY_CAP) {
       const offer = await loadOfferForLead(payload, lead)
       const answer = await assistantReply(text, {
         firstName: lead.firstName,
@@ -221,13 +223,14 @@ ${STOP_EMAIL_PREFS_LINE}${preferencesUrl({ type: 'lead', id: lead.id })}`
       }
     }
     // Otherwise acknowledge free text at most once every 12 hours.
-    if (!reply && now.getTime() - lastFollowUpAt(lead, 'wa_ack') > ACK_INTERVAL_MS) {
+    if (!reply && !chatwootRelayEnabled() && now.getTime() - lastFollowUpAt(lead, 'wa_ack') > ACK_INTERVAL_MS) {
       reply = isAdvisorHours(now) ? TALK_IN_HOURS : talkOutOfHours(resumeUrl(lead))
       followUps.push({ key: 'wa_ack', sentAt: nowIso })
     }
   }
 
-  if (reply) {
+  // With the Chatwoot relay on, Chatwoot's agent and team reply (STOP is still recorded above).
+  if (reply && !chatwootRelayEnabled()) {
     const result = await sendText(e164, reply)
     if (result.sent || result.skipped) {
       log = appendLog({ whatsappLog: log }, { direction: 'out', type: result.sent ? 'text' : `text_${result.skipped}`, body: reply.slice(0, 1000), at: new Date().toISOString() })
@@ -274,10 +277,14 @@ async function receive(req: PayloadRequest): Promise<Response> {
     return jsonResponse({ success: false, error: { code: 'AUTH_REQUIRED', message: 'Invalid signature' } }, 401)
   }
 
+  // Passed on to Chatwoot alongside our own handling (see lib/chatwoot-relay.ts).
+  const relay = relayToChatwoot(rawBody, req.headers.get('x-hub-signature-256'))
+
   let body: WebhookBody
   try {
     body = JSON.parse(rawBody) as WebhookBody
   } catch {
+    await relay
     return jsonResponse({ received: true })
   }
 
@@ -302,6 +309,7 @@ async function receive(req: PayloadRequest): Promise<Response> {
     }
   }
 
+  await relay
   if (!whatsappEnabled()) logger.debug({}, 'whatsapp_webhook_received_while_disabled')
   return jsonResponse({ received: true })
 }

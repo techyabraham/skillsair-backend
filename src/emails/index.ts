@@ -2,6 +2,7 @@ import type { RenderedEmail } from './define.js'
 import type { EmailKind } from './layout.js'
 import { emailVerification } from './email-verification.js'
 import { passwordReset } from './password-reset.js'
+import { supportCode } from './support-code.js'
 import { LIFECYCLE_TEMPLATES } from './lifecycle/index.js'
 import { accountWelcome } from './account-welcome.js'
 import { accountEnrolment } from './account-enrolment.js'
@@ -24,6 +25,7 @@ export interface PreviewableTemplate {
 
 export const emailTemplates: Record<string, PreviewableTemplate> = {
   [passwordReset.id]: passwordReset,
+  [supportCode.id]: supportCode,
   [emailVerification.id]: emailVerification,
   [accountWelcome.id]: accountWelcome,
   [accountEnrolment.id]: accountEnrolment,
@@ -35,4 +37,4 @@ export const emailTemplates: Record<string, PreviewableTemplate> = {
   ...LIFECYCLE_TEMPLATES,
 }
 
-export { emailVerification, passwordReset, accountWelcome, accountEnrolment, accountAccessExtended, accountAdminEnrolment, leadDailySummary, quizResult, waitlistOpen }
+export { emailVerification, passwordReset, supportCode, accountWelcome, accountEnrolment, accountAccessExtended, accountAdminEnrolment, leadDailySummary, quizResult, waitlistOpen }

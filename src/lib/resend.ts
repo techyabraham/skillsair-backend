@@ -3,7 +3,7 @@ import { logger } from './logger.js'
 import { sendViaCpaas } from './cpaas.js'
 import { providerFor, type EmailStream } from './email-provider.js'
 import { emailRedirectTarget, redirectSubject } from './email-redirect.js'
-import { emailVerification, passwordReset } from '../emails/index.js'
+import { emailVerification, passwordReset, supportCode } from '../emails/index.js'
 import { accountAccessExtended } from '../emails/account-access-extended.js'
 import { accountAdminEnrolment, type AccountAdminEnrolmentData } from '../emails/account-admin-enrolment.js'
 import { accountEnrolment } from '../emails/account-enrolment.js'
@@ -125,6 +125,11 @@ export function emailVerificationEmail(firstName: string, verifyUrl: string): Em
 
 export function passwordResetEmail(firstName: string, resetUrl: string): EmailContent {
   return passwordReset.render({ firstName, resetUrl })
+}
+
+/** The 6-digit code a support chat visitor types to prove they own this address. */
+export function supportCodeEmail(firstName: string, code: string): EmailContent {
+  return supportCode.render({ firstName, code })
 }
 
 export function enrollmentConfirmationEmail(firstName: string, courseName: string, courseUrl: string): EmailContent {
