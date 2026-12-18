@@ -3,9 +3,15 @@ WORKDIR /app
 # Retry dropped registry connections (ECONNRESET) instead of failing the deployment.
 ENV npm_config_fetch_retries=5 \
     npm_config_fetch_retry_mintimeout=20000 \
-    npm_config_fetch_retry_maxtimeout=120000
+    npm_config_fetch_retry_maxtimeout=120000 \
+    npm_config_maxsockets=6
 COPY package*.json ./
-RUN npm ci --include=dev
+# Keep downloaded packages between builds (BuildKit cache) and retry the whole install:
+# a busy server can drop one large download after many minutes, and a retry then only
+# fetches what is still missing.
+RUN --mount=type=cache,target=/root/.npm,sharing=locked \
+    for attempt in 1 2 3; do npm ci --include=dev --prefer-offline && exit 0; \
+      echo "npm ci failed (attempt $attempt of 3), retrying in 20s"; sleep 20; done; exit 1
 COPY . .
 RUN npm run build
 # The runtime stage reuses these packages (without the build-only ones) instead of
