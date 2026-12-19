@@ -13,6 +13,7 @@ import { onLifecycleEvent } from './lifecycle/events.js'
 import { ensureBonusEnrollments } from './bonus-access.js'
 import { redeemForOrder } from './coupons.js'
 import { scheduleDeferredBilling } from './deferred-billing.js'
+import { cleanAdContext, metaCapiConfigured, sendPurchaseToMeta } from './meta-capi.js'
 
 /**
  * A learner whose renewal failed (or whose plan lapsed) restarts by paying again, which creates
@@ -61,6 +62,31 @@ async function markLeadPaid(payload: Payload, userId: number, email: string): Pr
     await applyLeadEvent(payload, lead, { type: 'paid' })
   } catch (err) {
     logger.error({ err, userId }, 'lead_mark_paid_failed')
+  }
+}
+
+/** Meta Conversions API (see meta-capi.ts). Never blocks or fails the enrolment. */
+async function reportPurchaseToMeta(
+  payload: Payload,
+  doc: { id: number | string; reference?: unknown; paidAt?: string | null; amount?: unknown; currency?: unknown; metadata?: unknown },
+  userId: number,
+  email: string,
+  courseId: number | string,
+): Promise<void> {
+  if (!metaCapiConfigured()) return
+  try {
+    const metadata = (doc.metadata ?? {}) as Record<string, unknown>
+    const adContext = cleanAdContext(metadata.adContext)
+    if (!adContext?.consent) return
+    const course = (await payload.findByID({ collection: 'courses', id: courseId, depth: 0, overrideAccess: true })) as unknown as { id: number; slug?: string | null; title?: string | null }
+    const result = await sendPurchaseToMeta({
+      reference: String(doc.reference), paidAt: doc.paidAt, amount: Number(doc.amount), currency: String(doc.currency || 'NGN'),
+      email, userId, course: { id: course.id, slug: course.slug, title: course.title }, adContext,
+    })
+    const latest = (await payload.findByID({ collection: 'orders', id: doc.id, depth: 0, overrideAccess: true })) as unknown as { metadata?: Record<string, unknown> | null }
+    await payload.update({ collection: 'orders', id: doc.id, data: { metadata: { ...(latest.metadata ?? {}), metaCapi: result.sent ? { sentAt: new Date().toISOString() } : { skipped: result.reason } } }, overrideAccess: true })
+  } catch (err) {
+    logger.warn({ err, orderId: doc.id }, 'meta_capi_report_failed')
   }
 }
 
@@ -186,6 +212,8 @@ async function fulfillLockedOrder(payload: Payload, orderId: number | string): P
     if (renewal) {
       await onLifecycleEvent(payload, { type: 'renewal_success', subscriptionId: renewal.subscriptionId, recovered: renewal.recovered, reference: String(doc.reference), amount: Number(doc.amount) })
     } else if (paidCourseId !== undefined) {
+      // A first enrolment (not a renewal or a restart) is the conversion the ads optimise for.
+      if (!replacedSubscriptionIds.length) await reportPurchaseToMeta(payload, doc, Number(userId), user.email, paidCourseId)
       await onLifecycleEvent(
         payload,
         replacedSubscriptionIds.length && paidSubscriptionId !== undefined
