@@ -1,0 +1,17 @@
+{
+  "name": "SkillsAir Pulse",
+  "short_name": "Pulse",
+  "description": "Live enrolments, registrations and renewals for SkillsAir.",
+  "id": "/pulse/",
+  "start_url": "/pulse/",
+  "scope": "/pulse/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0d1b4b",
+  "theme_color": "#0d1b4b",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

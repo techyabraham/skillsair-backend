@@ -9,6 +9,7 @@ import { lagosDayNumber } from './timing.js'
 import { attributeConversion } from './attribution.js'
 import { planCharge } from '../scholarship-tiers.js'
 import type { Stage } from './types.js'
+import { recordPulseForLifecycle } from '../pulse.js'
 
 /**
  * Lifecycle events raised by billing, learning and certificate code. Each one changes where a
@@ -243,6 +244,8 @@ async function accessStillExtended(payload: Payload, userId: number, courseId: n
 export async function onLifecycleEvent(payload: Payload, event: LifecycleEvent): Promise<void> {
   try {
     logger.info({ lifecycleEvent: event }, 'lifecycle_event')
+    // Owner's live numbers (Pulse). Never throws, so it can't hold up the learner's emails.
+    await recordPulseForLifecycle(payload, event)
     if (event.type === 'access_ended') {
       if (event.courseId && (await accessStillExtended(payload, event.userId, event.courseId))) return
       const bumped = await bumpLapseCycle(payload, event.userId, event.courseId)

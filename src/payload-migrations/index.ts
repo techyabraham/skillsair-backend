@@ -26,6 +26,7 @@ import * as migration_20261109_155246_ambassadors_lead_attributions from './2026
 import * as migration_20261202_090000_year_end_cohort from './20261202_090000_year_end_cohort.js';
 import * as migration_20261209_120000_admin_set_fee from './20261209_120000_admin_set_fee.js';
 import * as migration_20261210_120000_whatsapp_messages from './20261210_120000_whatsapp_messages.js';
+import * as migration_20261217_090000_pulse from './20261217_090000_pulse.js';
 
 export const migrations = [
   {
@@ -167,5 +168,10 @@ export const migrations = [
     up: migration_20261210_120000_whatsapp_messages.up,
     down: migration_20261210_120000_whatsapp_messages.down,
     name: '20261210_120000_whatsapp_messages'
+  },
+  {
+    up: migration_20261217_090000_pulse.up,
+    down: migration_20261217_090000_pulse.down,
+    name: '20261217_090000_pulse'
   },
 ];

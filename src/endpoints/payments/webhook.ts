@@ -247,7 +247,8 @@ export async function handlePaystackWebhook(req: PayloadRequest): Promise<Respon
     const applied = await applyPaidInvoice(payload, event.data as Parameters<typeof applyPaidInvoice>[1])
     // The receipt shows what Paystack actually charged (the plan price plus the Paystack fee).
     const charged = (event.data as { amount?: unknown }).amount
-    if (applied) await onLifecycleEvent(payload, { type: 'renewal_success', subscriptionId: applied.subscriptionId, recovered: applied.recovered, ...(typeof charged === 'number' ? { amount: charged / 100 } : {}) })
+    const chargeReference = (event.data as { transaction?: { reference?: unknown } }).transaction?.reference
+    if (applied) await onLifecycleEvent(payload, { type: 'renewal_success', subscriptionId: applied.subscriptionId, recovered: applied.recovered, ...(typeof charged === 'number' ? { amount: charged / 100 } : {}), ...(typeof chargeReference === 'string' && chargeReference ? { reference: chargeReference } : {}) })
   } else if (event.event === 'refund.processed') {
     await handleAmbassadorRefund(payload, event.data as unknown as PaystackRefundProcessedData)
   } else if (event.event === 'transfer.success' || event.event === 'transfer.failed' || event.event === 'transfer.reversed') {
