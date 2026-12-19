@@ -23,6 +23,11 @@ function relationId(value: unknown): number | string | undefined {
   return value as number | string
 }
 
+/** The order as fulfilment left it (it marks `metadata.adConversion` for a first enrolment), at the lookup's usual depth. */
+async function afterFulfilment(payload: PayloadRequest['payload'], id: number | string, fallback: unknown): Promise<unknown> {
+  return payload.findByID({ collection: 'orders', id, overrideAccess: true }).catch(() => fallback)
+}
+
 async function handler(req: PayloadRequest): Promise<Response> {
   const user = await requireAuth(req)
   const reference = getParam(req, 'reference')
@@ -43,7 +48,7 @@ async function handler(req: PayloadRequest): Promise<Response> {
 
   if (order.status === 'success') {
     await fulfillOrder(payload, order.id)
-    return sendSuccess({ status: 'success', order })
+    return sendSuccess({ status: 'success', order: await afterFulfilment(payload, order.id, order) })
   }
 
   const verification = await verifyTransaction(reference)
@@ -62,7 +67,7 @@ async function handler(req: PayloadRequest): Promise<Response> {
       overrideAccess: true,
     })
     await fulfillOrder(payload, order.id)
-    return sendSuccess({ status: 'success', order: updated })
+    return sendSuccess({ status: 'success', order: await afterFulfilment(payload, order.id, updated) })
   }
 
   if (verification.data.status === 'failed' || verification.data.status === 'abandoned') {
