@@ -1,0 +1,381 @@
+// SkillsAir Pulse: the owner's live numbers. Same origin as the API (kiwi.skillsair.com).
+const API = '/api'
+const POLL_MS = 20_000
+const STORE = 'pulse.auth'
+const COLORS = { enrolment: '#339900', registration: '#FFD600', renewal: '#D50000' }
+
+const $ = (sel, root = document) => root.querySelector(sel)
+const state = { period: 'today', summary: null, lastEnrolmentId: null, lastFetch: 0, timer: null }
+
+/* ---------------------------------------------------------------- auth */
+
+function readAuth() {
+  try { return JSON.parse(localStorage.getItem(STORE) || 'null') } catch { return null }
+}
+function writeAuth(auth) {
+  try { auth ? localStorage.setItem(STORE, JSON.stringify(auth)) : localStorage.removeItem(STORE) } catch { /* private mode */ }
+}
+
+async function refreshTokens() {
+  const auth = readAuth()
+  if (!auth?.refreshToken) return false
+  const res = await fetch(`${API}/auth/refresh`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ refreshToken: auth.refreshToken }),
+  })
+  if (!res.ok) return false
+  const body = await res.json()
+  writeAuth({ ...auth, authToken: body.data.authToken, refreshToken: body.data.refreshToken })
+  return true
+}
+
+/** Calls the API with the saved token; refreshes once on 401; signs out if that fails. */
+async function api(path, options = {}, retry = true) {
+  const auth = readAuth()
+  const res = await fetch(`${API}${path}`, {
+    ...options,
+    headers: { 'Content-Type': 'application/json', ...(auth ? { Authorization: `Bearer ${auth.authToken}` } : {}), ...(options.headers || {}) },
+  })
+  if (res.status === 401 && retry && (await refreshTokens())) return api(path, options, false)
+  if (res.status === 401 || res.status === 403) { signOut(res.status === 403 ? 'This account is not an admin account.' : 'Please sign in again.'); throw new Error('signed out') }
+  const body = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(body?.error?.message || `Request failed (${res.status})`)
+  return body.data
+}
+
+async function signIn(event) {
+  event.preventDefault()
+  const form = event.currentTarget
+  const error = $('#signin-error')
+  const button = $('button', form)
+  error.textContent = ''
+  button.disabled = true
+  try {
+    const res = await fetch(`${API}/auth/login`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: form.email.value.trim(), password: form.password.value }),
+    })
+    const body = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(body?.error?.message || 'Sign in failed. Check your connection and try again.')
+    if (body.data.user.role !== 'admin') throw new Error('Pulse is for SkillsAir admin accounts only.')
+    writeAuth({ authToken: body.data.authToken, refreshToken: body.data.refreshToken, name: body.data.user.firstName })
+    form.reset()
+    showApp()
+  } catch (err) {
+    error.textContent = err.message
+  } finally {
+    button.disabled = false
+  }
+}
+
+function signOut(message) {
+  writeAuth(null)
+  clearTimeout(state.timer)
+  state.summary = null
+  state.lastEnrolmentId = null
+  $('#app').hidden = true
+  $('#signin').hidden = false
+  $('#signin-error').textContent = message || ''
+}
+
+/* ---------------------------------------------------------------- numbers */
+
+const naira = (n) => `₦${Math.round(n).toLocaleString('en-NG')}`
+const plural = (n, one, many) => `${n.toLocaleString('en-NG')} ${n === 1 ? one : many}`
+
+function compareLine(counts) {
+  if (state.period === 'total') return 'Since SkillsAir began'
+  const [now, then, when] = state.period === 'today'
+    ? [counts.today, counts.yesterdaySoFar, 'this time yesterday']
+    : [counts.month, counts.previousMonthSoFar, 'this point last month']
+  const diff = now - then
+  if (diff === 0) return `Level with ${when}`
+  const cls = diff > 0 ? 'up' : 'down'
+  const text = diff > 0 ? `${diff.toLocaleString('en-NG')} more than ${when}` : `${Math.abs(diff).toLocaleString('en-NG')} fewer than ${when}`
+  return `<span class="${cls}">${text}</span>`
+}
+
+function render() {
+  const s = state.summary
+  if (!s) return
+  for (const metric of document.querySelectorAll('.metric')) {
+    const counts = s.counts[metric.dataset.kind]
+    $('[data-value]', metric).textContent = counts[state.period].toLocaleString('en-NG')
+    $('[data-compare]', metric).innerHTML = compareLine(counts)
+    const max = Math.max(1, ...counts.daily)
+    $('[data-spark]', metric).innerHTML = counts.daily
+      .map((n, i) => `<i style="height:${Math.max(4, Math.round((n / max) * 100))}%" title="${s.days[i]}: ${n}"></i>`)
+      .join('')
+  }
+  const money = state.period === 'today' ? s.revenue.today : s.revenue.month
+  $('#revenue').innerHTML = state.period === 'total'
+    ? ''
+    : `<strong>${naira(money)}</strong> from enrolments and renewals ${state.period === 'today' ? 'today' : 'this month'}`
+  renderFeed(s.recent)
+}
+
+function ago(iso) {
+  const secs = Math.max(0, (Date.now() - Date.parse(iso)) / 1000)
+  if (secs < 60) return 'just now'
+  if (secs < 3600) return `${Math.floor(secs / 60)} min ago`
+  if (secs < 86400) return `${Math.floor(secs / 3600)} h ago`
+  return new Date(iso).toLocaleDateString('en-NG', { day: 'numeric', month: 'short' })
+}
+
+const escapeHtml = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
+
+function describe(item) {
+  const who = escapeHtml(item.firstName || 'Someone')
+  const detail = [item.courseTitle, item.amount ? naira(item.amount) : ''].filter(Boolean).map(escapeHtml).join(', ')
+  if (item.kind === 'enrolment') return [`${who} enrolled`, detail]
+  if (item.kind === 'renewal') return [`${who} renewed`, detail]
+  return [`${who} registered`, '']
+}
+
+function renderFeed(items) {
+  const list = $('#feed')
+  if (!items.length) {
+    list.innerHTML = '<li class="empty">Nothing yet. New enrolments, registrations and renewals appear here as they happen.</li>'
+    return
+  }
+  list.innerHTML = items.slice(0, 20).map((item) => {
+    const [title, detail] = describe(item)
+    return `<li><span class="k" style="background:${COLORS[item.kind]}"></span>
+      <span class="what">${title}${detail ? `<small>${detail}</small>` : ''}</span>
+      <time datetime="${item.at}">${ago(item.at)}</time></li>`
+  }).join('')
+}
+
+/* ---------------------------------------------------------------- live updates */
+
+function setStatus(kind) {
+  const el = $('#status')
+  el.classList.toggle('live', kind === 'live')
+  el.classList.toggle('stale', kind === 'stale')
+  $('#status-text').textContent = kind === 'live' ? 'Live' : kind === 'stale' ? 'Offline, retrying' : 'Connecting'
+}
+
+function celebrate(newEnrolments) {
+  const metric = $('.metric[data-kind="enrolment"]')
+  metric.classList.remove('hit')
+  void metric.offsetWidth // restart the animation
+  metric.classList.add('hit')
+  if (navigator.vibrate) navigator.vibrate([60, 40, 60])
+  const latest = newEnrolments[0]
+  const [title, detail] = describe(latest)
+  const more = newEnrolments.length > 1 ? ` and ${plural(newEnrolments.length - 1, 'other', 'others')}` : ''
+  toast(`<strong>🎉 ${title}${more}</strong>${detail}`)
+}
+
+let toastTimer
+function toast(html) {
+  const el = $('#toast')
+  el.innerHTML = html
+  el.hidden = false
+  clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => { el.hidden = true }, 6000)
+}
+
+async function poll() {
+  clearTimeout(state.timer)
+  if (!readAuth()) return
+  try {
+    const summary = await api('/pulse/summary')
+    const enrolments = summary.recent.filter((r) => r.kind === 'enrolment')
+    const newest = enrolments[0]?.id ?? 0
+    if (state.lastEnrolmentId !== null) {
+      const fresh = enrolments.filter((r) => r.id > state.lastEnrolmentId)
+      if (fresh.length) celebrate(fresh)
+    }
+    state.lastEnrolmentId = Math.max(state.lastEnrolmentId ?? 0, newest)
+    state.summary = summary
+    state.lastFetch = Date.now()
+    setStatus('live')
+    render()
+    syncAlertsUi(summary.push?.publicKey)
+  } catch (err) {
+    if (err.message === 'signed out') return
+    setStatus('stale')
+  }
+  if (document.visibilityState === 'visible') state.timer = setTimeout(poll, POLL_MS)
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && readAuth()) poll()
+  else clearTimeout(state.timer)
+})
+window.addEventListener('online', () => readAuth() && poll())
+setInterval(() => state.summary && renderFeed(state.summary.recent), 60_000)
+
+/* ---------------------------------------------------------------- push alerts */
+
+const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent)
+const isStandalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true
+let registration = null
+let publicKey = null
+
+function base64ToBytes(base64) {
+  const padded = (base64 + '='.repeat((4 - (base64.length % 4)) % 4)).replace(/-/g, '+').replace(/_/g, '/')
+  return Uint8Array.from(atob(padded), (c) => c.charCodeAt(0))
+}
+
+async function syncAlertsUi(key) {
+  publicKey = key || publicKey
+  const on = $('#alerts-on'), off = $('#alerts-off'), test = $('#alerts-test'), text = $('#alerts-text')
+  const supported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window
+  if (isIos && !isStandalone) {
+    text.textContent = 'On iPhone, alerts work once Pulse is on your Home Screen. Tap Install Pulse to see how.'
+    on.hidden = true; off.hidden = true; test.hidden = true
+    return
+  }
+  if (!supported) {
+    text.textContent = 'This browser can’t receive alerts. Use Chrome on Android, or Safari on iPhone with Pulse added to the Home Screen.'
+    on.hidden = true; off.hidden = true; test.hidden = true
+    return
+  }
+  if (!publicKey) {
+    text.textContent = 'Alerts aren’t set up on the server yet. Numbers still update live while Pulse is open.'
+    on.hidden = true; off.hidden = true; test.hidden = true
+    return
+  }
+  if (Notification.permission === 'denied') {
+    text.textContent = 'Notifications are blocked for Pulse. Allow them in this browser’s site settings, then come back.'
+    on.hidden = true; off.hidden = true; test.hidden = true
+    return
+  }
+  const existing = registration && (await registration.pushManager.getSubscription())
+  on.hidden = Boolean(existing)
+  off.hidden = !existing
+  test.hidden = !existing
+  text.textContent = existing
+    ? 'Alerts are on. This phone gets a notification for every new enrolment, even when Pulse is closed.'
+    : 'Get a notification on this phone for every new enrolment, even when Pulse is closed.'
+}
+
+async function alertsOn() {
+  const button = $('#alerts-on')
+  button.disabled = true
+  try {
+    const permission = await Notification.requestPermission()
+    if (permission !== 'granted') { await syncAlertsUi(); return }
+    const sub = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: base64ToBytes(publicKey) })
+    const json = sub.toJSON()
+    await api('/pulse/push/subscribe', { method: 'POST', body: JSON.stringify({ endpoint: json.endpoint, keys: json.keys, label: navigator.userAgent.slice(0, 100) }) })
+    toast('<strong>Alerts turned on</strong>You’ll get a notification for every new enrolment.')
+  } catch (err) {
+    if (err.message !== 'signed out') toast(`<strong>Alerts didn’t turn on</strong>${escapeHtml(err.message)}`)
+  } finally {
+    button.disabled = false
+    await syncAlertsUi()
+  }
+}
+
+async function alertsOff() {
+  const sub = registration && (await registration.pushManager.getSubscription())
+  if (sub) {
+    await api('/pulse/push/unsubscribe', { method: 'POST', body: JSON.stringify({ endpoint: sub.endpoint }) }).catch(() => {})
+    await sub.unsubscribe()
+  }
+  toast('<strong>Alerts turned off</strong>This phone won’t get enrolment notifications.')
+  await syncAlertsUi()
+}
+
+async function alertsTest() {
+  try {
+    const result = await api('/pulse/push/test', { method: 'POST', body: '{}' })
+    toast(result.sent ? '<strong>Test alert sent</strong>It should arrive in a few seconds.' : '<strong>No test alert sent</strong>Turn alerts off and on again on this phone.')
+  } catch (err) {
+    if (err.message !== 'signed out') toast(`<strong>Test alert failed</strong>${escapeHtml(err.message)}`)
+  }
+}
+
+/* ---------------------------------------------------------------- install */
+
+// Android/desktop Chrome fire beforeinstallprompt, which we hold and replay from our own button.
+// iPhone has no install prompt, so the button opens the Share → Add to Home Screen steps.
+const INSTALL_LATER = 'pulse.installLater'
+const LATER_MS = 3 * 24 * 3600 * 1000
+let installPrompt = null
+
+const installed = () => isStandalone
+const canInstall = () => !installed() && (Boolean(installPrompt) || isIos)
+function laterActive() {
+  try { return Date.now() - Number(localStorage.getItem(INSTALL_LATER) || 0) < LATER_MS } catch { return false }
+}
+
+function syncInstallUi() {
+  const available = canInstall()
+  $('#install').hidden = !available || laterActive()
+  $('#install-footer').hidden = !available
+}
+
+async function install() {
+  if (installPrompt) {
+    const prompt = installPrompt
+    installPrompt = null
+    prompt.prompt()
+    const { outcome } = await prompt.userChoice.catch(() => ({ outcome: 'dismissed' }))
+    if (outcome === 'accepted') toast('<strong>Installing Pulse</strong>You’ll find it on your Home Screen.')
+    syncInstallUi()
+    return
+  }
+  if (isIos) {
+    $('#ios-sheet').hidden = false
+    $('#ios-done').focus()
+  }
+}
+
+window.addEventListener('beforeinstallprompt', (event) => {
+  event.preventDefault()
+  installPrompt = event
+  syncInstallUi()
+})
+window.addEventListener('appinstalled', () => {
+  installPrompt = null
+  $('#install').hidden = true
+  $('#install-footer').hidden = true
+  toast('<strong>Pulse installed</strong>Open it from your Home Screen.')
+})
+$('#install-btn').addEventListener('click', install)
+$('#install-footer').addEventListener('click', install)
+$('#install-later').addEventListener('click', () => {
+  try { localStorage.setItem(INSTALL_LATER, String(Date.now())) } catch { /* private mode */ }
+  $('#install').hidden = true
+})
+const closeSheet = () => { $('#ios-sheet').hidden = true }
+$('#ios-done').addEventListener('click', closeSheet)
+$('#ios-sheet').addEventListener('click', (event) => { if (event.target === event.currentTarget) closeSheet() })
+document.addEventListener('keydown', (event) => { if (event.key === 'Escape') closeSheet() })
+syncInstallUi()
+
+/* ---------------------------------------------------------------- start */
+
+function showApp() {
+  $('#signin').hidden = true
+  $('#app').hidden = false
+  setStatus('connecting')
+  state.lastEnrolmentId = null
+  poll()
+}
+
+for (const tab of document.querySelectorAll('.period button')) {
+  tab.addEventListener('click', () => {
+    state.period = tab.dataset.period
+    for (const t of document.querySelectorAll('.period button')) t.setAttribute('aria-selected', String(t === tab))
+    render()
+  })
+}
+$('#signin-form').addEventListener('submit', signIn)
+$('#signout').addEventListener('click', () => signOut())
+$('#alerts-on').addEventListener('click', alertsOn)
+$('#alerts-off').addEventListener('click', alertsOff)
+$('#alerts-test').addEventListener('click', alertsTest)
+
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js', { scope: './' })
+    .then((reg) => { registration = reg; return syncAlertsUi() })
+    .catch(() => {})
+}
+
+if (readAuth()) showApp()
+else $('#signin').hidden = false

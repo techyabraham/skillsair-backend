@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>SkillsAir Pulse</title>
+  <meta name="theme-color" content="#0d1b4b">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Pulse">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="preload" href="fonts/space-grotesk-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <!-- Install: shown only when Pulse can be installed and isn't yet -->
+  <aside id="install" class="install" aria-labelledby="install-title" hidden>
+    <img src="icons/icon-192.png" alt="" width="44" height="44">
+    <div class="install-text">
+      <p id="install-title"><strong>Install Pulse</strong></p>
+      <p>Open your numbers from your Home Screen, like any app.</p>
+    </div>
+    <div class="install-actions">
+      <button id="install-btn" class="primary small">Install Pulse</button>
+      <button id="install-later" class="quiet small">Not now</button>
+    </div>
+  </aside>
+
+  <div id="ios-sheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="ios-title" hidden>
+    <div class="sheet-card">
+      <h2 id="ios-title">Install Pulse on iPhone</h2>
+      <ol>
+        <li>Tap <span class="share-glyph" aria-label="Share"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M12 3v12M7.5 7.5 12 3l4.5 4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 11H6a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span> <strong>Share</strong> in Safari’s toolbar.</li>
+        <li>Scroll down and tap <strong>Add to Home Screen</strong>.</li>
+        <li>Tap <strong>Add</strong>, then open Pulse from your Home Screen.</li>
+      </ol>
+      <p class="sheet-note">Enrolment alerts on iPhone only work from the Home Screen app.</p>
+      <button id="ios-done" class="primary">Got it</button>
+    </div>
+  </div>
+
+  <!-- Sign in -->
+  <main id="signin" class="signin" hidden>
+    <div class="brand">
+      <svg class="logo" viewBox="0 0 512 512" aria-hidden="true"><rect x="7" y="58" width="498" height="92" rx="30" fill="#339900"/><rect x="7" y="208" width="498" height="92" rx="30" fill="#FFD600"/><rect x="7" y="357" width="498" height="92" rx="30" fill="#D50000"/></svg>
+      <span class="wordmark">Skills<span>Air</span></span>
+    </div>
+    <h1 class="signin-title">Pulse</h1>
+    <p class="signin-lede">Your enrolments, registrations and renewals, as they happen. Sign in with your SkillsAir admin account.</p>
+    <form id="signin-form" novalidate>
+      <label for="email">Email</label>
+      <input id="email" name="email" type="email" autocomplete="username" required>
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required>
+      <p id="signin-error" class="form-error" role="alert"></p>
+      <button type="submit" class="primary">Sign in</button>
+    </form>
+  </main>
+
+  <!-- Dashboard -->
+  <main id="app" class="app" hidden>
+    <header class="top">
+      <div class="brand">
+        <svg class="logo" viewBox="0 0 512 512" aria-hidden="true"><rect x="7" y="58" width="498" height="92" rx="30" fill="#339900"/><rect x="7" y="208" width="498" height="92" rx="30" fill="#FFD600"/><rect x="7" y="357" width="498" height="92" rx="30" fill="#D50000"/></svg>
+        <span class="wordmark">Skills<span>Air</span></span>
+      </div>
+      <p class="status" id="status" aria-live="polite"><span class="dot"></span><span id="status-text">Connecting</span></p>
+    </header>
+
+    <div class="period" role="tablist" aria-label="Period">
+      <button role="tab" data-period="today" aria-selected="true">Today</button>
+      <button role="tab" data-period="month" aria-selected="false">This month</button>
+      <button role="tab" data-period="total" aria-selected="false">All time</button>
+    </div>
+
+    <section class="numbers" aria-label="Numbers">
+      <article class="metric" data-kind="enrolment" style="--bar: #339900">
+        <span class="bar" aria-hidden="true"></span>
+        <h2>Enrolments</h2>
+        <p class="value" data-value>–</p>
+        <p class="compare" data-compare></p>
+        <div class="spark" data-spark aria-hidden="true"></div>
+      </article>
+      <article class="metric" data-kind="registration" style="--bar: #FFD600">
+        <span class="bar" aria-hidden="true"></span>
+        <h2>Registrations</h2>
+        <p class="value" data-value>–</p>
+        <p class="compare" data-compare></p>
+        <div class="spark" data-spark aria-hidden="true"></div>
+      </article>
+      <article class="metric" data-kind="renewal" style="--bar: #D50000">
+        <span class="bar" aria-hidden="true"></span>
+        <h2>Renewals</h2>
+        <p class="value" data-value>–</p>
+        <p class="compare" data-compare></p>
+        <div class="spark" data-spark aria-hidden="true"></div>
+      </article>
+      <p class="revenue" id="revenue"></p>
+    </section>
+
+    <section class="feed" aria-labelledby="feed-title">
+      <h2 id="feed-title">Latest</h2>
+      <ol id="feed"></ol>
+    </section>
+
+    <section class="alerts" aria-labelledby="alerts-title">
+      <h2 id="alerts-title">Enrolment alerts</h2>
+      <p id="alerts-text">Get a notification on this phone for every new enrolment, even when Pulse is closed.</p>
+      <div class="alert-actions">
+        <button id="alerts-on" class="primary">Turn on alerts</button>
+        <button id="alerts-test" class="quiet" hidden>Send a test alert</button>
+        <button id="alerts-off" class="quiet" hidden>Turn off alerts</button>
+      </div>
+    </section>
+
+    <footer class="foot">
+      <button id="install-footer" class="quiet" hidden>Install Pulse</button>
+      <button id="signout" class="quiet">Sign out</button>
+    </footer>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="assertive" hidden></div>
+  <script src="app.js" type="module"></script>
+</body>
+</html>

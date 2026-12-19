@@ -1,0 +1,324 @@
+/**
+ * Pulse: the owner's live numbers app (/pulse). Records enrolments, renewals and registrations
+ * as they happen, answers the dashboard's summary, and sends a push notification for every
+ * enrolment. See docs/PULSE.md.
+ *
+ * Recording never throws: a Pulse failure is logged and must never affect a payment, a signup or
+ * an email.
+ */
+import type { Payload } from 'payload'
+import { sql } from '@payloadcms/db-postgres'
+import webpush from 'web-push'
+import { logger } from './logger.js'
+import type { LifecycleEvent } from './lifecycle/events.js'
+import {
+  PULSE_KINDS,
+  chartDays,
+  enrolmentKey,
+  noticeText,
+  pulseBounds,
+  registrationKey,
+  renewalKey,
+  type PulseKind,
+} from './pulse-core.js'
+
+type Row = Record<string, unknown>
+type SQLQuery = ReturnType<typeof sql>
+
+async function query<T extends Row = Row>(payload: Payload, statement: SQLQuery): Promise<T[]> {
+  const db = payload.db as unknown as { drizzle: { execute: (q: SQLQuery) => Promise<{ rows: T[] }> } }
+  const result = await db.drizzle.execute(statement)
+  return result.rows
+}
+
+const iso = (ms: number) => new Date(ms).toISOString()
+const num = (value: unknown) => Number(value ?? 0) || 0
+
+/* ------------------------------------------------------------------------ */
+/* Recording                                                                */
+/* ------------------------------------------------------------------------ */
+
+export interface PulseRecord {
+  key: string
+  kind: PulseKind
+  occurredAt?: string | Date | null
+  amount?: number | null
+  courseTitle?: string | null
+  firstName?: string | null
+}
+
+/** Inserts the event once (by key). Returns true when it is new. Never throws. */
+export async function recordPulse(payload: Payload, event: PulseRecord): Promise<boolean> {
+  try {
+    const at = event.occurredAt ? new Date(event.occurredAt) : new Date()
+    const occurredAt = Number.isNaN(at.getTime()) ? new Date() : at
+    const rows = await query<{ id: number }>(
+      payload,
+      sql`
+      INSERT INTO pulse_events (key, kind, occurred_at, amount, course_title, first_name)
+      VALUES (${event.key}, ${event.kind}, ${occurredAt.toISOString()}::timestamptz, ${event.amount ?? null},
+              ${event.courseTitle ?? null}, ${event.firstName ?? null})
+      ON CONFLICT (key) DO NOTHING
+      RETURNING id`,
+    )
+    const inserted = rows.length > 0
+    if (inserted && event.kind === 'enrolment') {
+      void sendPulsePush(payload, event).catch((err: unknown) => logger.warn({ err }, 'pulse_push_failed'))
+    }
+    return inserted
+  } catch (err) {
+    logger.error({ err, key: event.key, kind: event.kind }, 'pulse_record_failed')
+    return false
+  }
+}
+
+/** A new applicant or learner account. Staff accounts are not registrations. */
+export async function recordRegistration(
+  payload: Payload,
+  person: { email?: string | null; firstName?: string | null; createdAt?: string | null; role?: string | null },
+): Promise<void> {
+  if (!person.email) return
+  if (person.role && person.role !== 'student') return
+  await recordPulse(payload, {
+    key: registrationKey(person.email),
+    kind: 'registration',
+    occurredAt: person.createdAt ?? null,
+    firstName: person.firstName ?? null,
+  })
+}
+
+interface OrderFacts {
+  reference: string
+  amount: number | null
+  occurred_at: string | null
+  course_title: string | null
+  first_name: string | null
+}
+
+const ORDER_FACTS = sql`
+  SELECT o.reference, o.amount::float AS amount, coalesce(o.paid_at, o.created_at) AS occurred_at,
+         c.title AS course_title, u.first_name
+  FROM orders o LEFT JOIN courses c ON c.id = o.course_id LEFT JOIN users u ON u.id = o.user_id`
+
+/** Enrolments and renewals, from the lifecycle events billing already raises. Never throws. */
+export async function recordPulseForLifecycle(payload: Payload, event: LifecycleEvent): Promise<void> {
+  try {
+    if (event.type === 'first_payment_success') {
+      const [order] = await query<OrderFacts & Row>(payload, sql`${ORDER_FACTS} WHERE o.id = ${event.orderId}`)
+      if (!order) return
+      await recordPulse(payload, {
+        key: enrolmentKey(order.reference), kind: 'enrolment', occurredAt: order.occurred_at,
+        amount: order.amount, courseTitle: order.course_title, firstName: order.first_name,
+      })
+    } else if (event.type === 'resubscribed') {
+      const [order] = await query<OrderFacts & Row>(
+        payload,
+        sql`${ORDER_FACTS} WHERE o.reference = (SELECT initial_order_reference FROM subscriptions WHERE id = ${event.subscriptionId})`,
+      )
+      if (!order) return
+      await recordPulse(payload, {
+        key: enrolmentKey(order.reference), kind: 'enrolment', occurredAt: order.occurred_at,
+        amount: order.amount, courseTitle: order.course_title, firstName: order.first_name,
+      })
+    } else if (event.type === 'renewal_success') {
+      const [sub] = await query<{ course_title: string | null; first_name: string | null } & Row>(
+        payload,
+        sql`SELECT c.title AS course_title, u.first_name FROM subscriptions s
+            LEFT JOIN courses c ON c.id = s.course_id LEFT JOIN users u ON u.id = s.user_id
+            WHERE s.id = ${event.subscriptionId}`,
+      )
+      // Card renewals carry Paystack's transaction reference; without one, one renewal per
+      // subscription per Lagos day.
+      const fallback = `sub:${event.subscriptionId}:${new Date(Date.now() + 3_600_000).toISOString().slice(0, 10)}`
+      await recordPulse(payload, {
+        key: renewalKey(event.reference ?? fallback), kind: 'renewal',
+        amount: event.amount ?? null, courseTitle: sub?.course_title ?? null, firstName: sub?.first_name ?? null,
+      })
+    }
+  } catch (err) {
+    logger.error({ err, type: event.type }, 'pulse_lifecycle_failed')
+  }
+}
+
+/* ------------------------------------------------------------------------ */
+/* Summary                                                                  */
+/* ------------------------------------------------------------------------ */
+
+export interface PulseCounts {
+  today: number
+  yesterday: number
+  yesterdaySoFar: number
+  month: number
+  previousMonth: number
+  previousMonthSoFar: number
+  total: number
+  /** Per Lagos day, oldest first; the last value is today. */
+  daily: number[]
+}
+
+export interface PulseFeedItem {
+  id: number
+  kind: PulseKind
+  at: string
+  amount: number | null
+  courseTitle: string | null
+  firstName: string | null
+}
+
+export interface PulseSummary {
+  asOf: string
+  days: string[]
+  counts: Record<PulseKind, PulseCounts>
+  revenue: { today: number; month: number }
+  recent: PulseFeedItem[]
+  lastId: number
+}
+
+export async function getPulseSummary(payload: Payload, now = Date.now()): Promise<PulseSummary> {
+  const b = pulseBounds(now)
+  const days = chartDays(now)
+  const between = (from: number, to: number) =>
+    sql`count(*) FILTER (WHERE occurred_at >= ${iso(from)}::timestamptz AND occurred_at < ${iso(to)}::timestamptz)::int`
+  const [counts, daily, revenue, recent] = await Promise.all([
+    query<Row>(
+      payload,
+      sql`SELECT kind,
+        ${between(b.todayStart, b.now + 1)} AS today,
+        ${between(b.yesterdayStart, b.todayStart)} AS yesterday,
+        ${between(b.yesterdayStart, b.yesterdaySameTime + 1)} AS yesterday_so_far,
+        ${between(b.monthStart, b.now + 1)} AS month,
+        ${between(b.previousMonthStart, b.monthStart)} AS previous_month,
+        ${between(b.previousMonthStart, b.previousMonthSameTime + 1)} AS previous_month_so_far,
+        count(*)::int AS total
+      FROM pulse_events GROUP BY kind`,
+    ),
+    query<Row>(
+      payload,
+      sql`SELECT kind, to_char((occurred_at AT TIME ZONE 'UTC') + interval '1 hour', 'YYYY-MM-DD') AS day, count(*)::int AS n
+      FROM pulse_events WHERE occurred_at >= ${iso(b.chartStart)}::timestamptz GROUP BY 1, 2`,
+    ),
+    query<Row>(
+      payload,
+      sql`SELECT
+        coalesce(sum(amount) FILTER (WHERE occurred_at >= ${iso(b.todayStart)}::timestamptz), 0)::float AS today,
+        coalesce(sum(amount), 0)::float AS month
+      FROM pulse_events WHERE kind IN ('enrolment', 'renewal') AND occurred_at >= ${iso(b.monthStart)}::timestamptz`,
+    ),
+    query<Row>(
+      payload,
+      sql`SELECT id, kind, occurred_at, amount::float AS amount, course_title, first_name
+      FROM pulse_events ORDER BY occurred_at DESC, id DESC LIMIT 30`,
+    ),
+  ])
+
+  const result = {} as Record<PulseKind, PulseCounts>
+  for (const kind of PULSE_KINDS) {
+    const row = counts.find((r) => r.kind === kind) ?? {}
+    const byDay = new Map(daily.filter((r) => r.kind === kind).map((r) => [String(r.day), num(r.n)]))
+    result[kind] = {
+      today: num(row.today),
+      yesterday: num(row.yesterday),
+      yesterdaySoFar: num(row.yesterday_so_far),
+      month: num(row.month),
+      previousMonth: num(row.previous_month),
+      previousMonthSoFar: num(row.previous_month_so_far),
+      total: num(row.total),
+      daily: days.map((day) => byDay.get(day) ?? 0),
+    }
+  }
+  const [lastRow] = await query<{ id: number }>(payload, sql`SELECT coalesce(max(id), 0)::int AS id FROM pulse_events`)
+  return {
+    asOf: iso(now),
+    days,
+    counts: result,
+    revenue: { today: num(revenue[0]?.today), month: num(revenue[0]?.month) },
+    recent: recent.map((r) => ({
+      id: num(r.id),
+      kind: r.kind as PulseKind,
+      at: new Date(String(r.occurred_at)).toISOString(),
+      amount: r.amount === null ? null : num(r.amount),
+      courseTitle: (r.course_title as string | null) ?? null,
+      firstName: (r.first_name as string | null) ?? null,
+    })),
+    lastId: num(lastRow?.id),
+  }
+}
+
+/* ------------------------------------------------------------------------ */
+/* Push notifications                                                       */
+/* ------------------------------------------------------------------------ */
+
+export function vapidPublicKey(): string | null {
+  return process.env.PULSE_VAPID_PUBLIC_KEY?.trim() || null
+}
+
+function configurePush(): boolean {
+  const publicKey = vapidPublicKey()
+  const privateKey = process.env.PULSE_VAPID_PRIVATE_KEY?.trim()
+  if (!publicKey || !privateKey) return false
+  webpush.setVapidDetails(process.env.PULSE_VAPID_SUBJECT?.trim() || 'mailto:hello@skillsair.com', publicKey, privateKey)
+  return true
+}
+
+export interface PushDevice {
+  endpoint: string
+  keys: { p256dh: string; auth: string }
+  label?: string | null
+}
+
+export async function saveDevice(payload: Payload, userId: number, device: PushDevice): Promise<void> {
+  await query(
+    payload,
+    sql`INSERT INTO pulse_devices (user_id, endpoint, p256dh, auth, label)
+        VALUES (${userId}, ${device.endpoint}, ${device.keys.p256dh}, ${device.keys.auth}, ${device.label ?? null})
+        ON CONFLICT (endpoint) DO UPDATE SET user_id = EXCLUDED.user_id, p256dh = EXCLUDED.p256dh,
+          auth = EXCLUDED.auth, label = EXCLUDED.label`,
+  )
+}
+
+export async function removeDevice(payload: Payload, userId: number, endpoint: string): Promise<void> {
+  await query(payload, sql`DELETE FROM pulse_devices WHERE endpoint = ${endpoint} AND user_id = ${userId}`)
+}
+
+/**
+ * Sends one notification to every registered device (all are admins'), or only to one user's
+ * devices for a test. Devices the push service reports gone (404/410) are removed.
+ */
+export async function sendPulsePush(
+  payload: Payload,
+  event: { kind: PulseKind; amount?: number | null; courseTitle?: string | null; firstName?: string | null },
+  onlyUserId?: number,
+): Promise<{ sent: number; failed: number; configured: boolean }> {
+  if (!configurePush()) {
+    logger.warn('pulse_push_not_configured')
+    return { sent: 0, failed: 0, configured: false }
+  }
+  const devices = await query<{ id: number; endpoint: string; p256dh: string; auth: string } & Row>(
+    payload,
+    onlyUserId === undefined
+      ? sql`SELECT d.id, d.endpoint, d.p256dh, d.auth FROM pulse_devices d JOIN users u ON u.id = d.user_id WHERE u.role = 'admin' AND u.is_active = true`
+      : sql`SELECT id, endpoint, p256dh, auth FROM pulse_devices WHERE user_id = ${onlyUserId}`,
+  )
+  const { title, body } = noticeText(event)
+  const message = JSON.stringify({ title, body, kind: event.kind, url: '/pulse/' })
+  let sent = 0
+  let failed = 0
+  await Promise.all(
+    devices.map(async (device) => {
+      try {
+        await webpush.sendNotification({ endpoint: device.endpoint, keys: { p256dh: device.p256dh, auth: device.auth } }, message, { TTL: 6 * 3600, urgency: 'high' })
+        sent += 1
+        await query(payload, sql`UPDATE pulse_devices SET last_sent_at = now() WHERE id = ${device.id}`)
+      } catch (err) {
+        failed += 1
+        const status = (err as { statusCode?: number }).statusCode
+        if (status === 404 || status === 410) {
+          await query(payload, sql`DELETE FROM pulse_devices WHERE id = ${device.id}`)
+        } else {
+          logger.warn({ err, status, deviceId: device.id }, 'pulse_push_device_failed')
+        }
+      }
+    }),
+  )
+  return { sent, failed, configured: true }
+}
