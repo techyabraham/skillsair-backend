@@ -1,7 +1,7 @@
 {
   "name": "SkillsAir Pulse",
   "short_name": "Pulse",
-  "description": "Live enrolments, registrations and renewals for SkillsAir.",
+  "description": "Live enrolments, registrations, offer views and renewals for SkillsAir.",
   "id": "/pulse/",
   "start_url": "/pulse/",
   "scope": "/pulse/",

@@ -16,6 +16,7 @@ import {
   chartDays,
   enrolmentKey,
   noticeText,
+  offerViewKey,
   pulseBounds,
   registrationKey,
   renewalKey,
@@ -85,6 +86,22 @@ export async function recordRegistration(
     occurredAt: person.createdAt ?? null,
     firstName: person.firstName ?? null,
   })
+}
+
+/** An applicant opened their offer for the first time. */
+export async function recordOfferView(
+  payload: Payload,
+  lead: { id: number | string; firstName?: string | null; course?: unknown },
+): Promise<void> {
+  const courseId = typeof lead.course === 'object' && lead.course !== null ? (lead.course as { id?: unknown }).id : lead.course
+  let courseTitle: string | null = null
+  if (courseId !== undefined && courseId !== null && courseId !== '') {
+    try {
+      const [course] = await query<{ title: string } & Row>(payload, sql`SELECT title FROM courses WHERE id = ${Number(courseId)}`)
+      courseTitle = course?.title ?? null
+    } catch { /* title is optional */ }
+  }
+  await recordPulse(payload, { key: offerViewKey(lead.id), kind: 'offer_view', firstName: lead.firstName ?? null, courseTitle })
 }
 
 interface OrderFacts {
