@@ -47,6 +47,9 @@ describe('notification text', () => {
       body: 'Ada just enrolled in Data Analysis.',
     })
   })
+  it('describes an offer view', () => {
+    expect(noticeText({ kind: 'offer_view', courseTitle: 'Cyber Security', firstName: 'Kunle' })).toEqual({ title: '👀 Offer viewed', body: 'Kunle opened the Cyber Security offer.' })
+  })
   it('copes with missing details', () => {
     expect(noticeText({ kind: 'enrolment' })).toEqual({ title: '🎉 New enrolment', body: 'Someone just enrolled in a programme.' })
     expect(formatNaira(null)).toBe('')

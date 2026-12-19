@@ -16,6 +16,7 @@ vi.mock('web-push', () => ({
 
 const { getPulseSummary, recordPulse, recordPulseForLifecycle, recordRegistration, saveDevice } = await import('./pulse.js')
 const migration = await import('../payload-migrations/20261217_090000_pulse.js')
+const offerMigration = await import('../payload-migrations/20261219_090000_pulse_offer_views.js')
 
 const waitFor = async (check: () => Promise<boolean>) => {
   for (let i = 0; i < 50; i += 1) {
@@ -120,6 +121,32 @@ describeWithDb('Pulse (owner numbers)', () => {
     expect(s.revenue).toEqual({ today: 6148, month: 11148 })
     expect(s.recent[0]).toMatchObject({ kind: 'renewal', amount: 3148 }) // newest first
     expect(s.lastId).toBeGreaterThan(0)
+  })
+
+  it('records an offer view once per applicant, the first time they open it, without a push', async () => {
+    const lead = await payload.create({ collection: 'leads', data: { firstName: 'Bisi', email: 'bisi@example.test', phone: '+2348031234501', source: 'apply', course: courseId } as never, overrideAccess: true })
+    await waitFor(async () => (await rows(payload)).some((r) => r.kind === 'registration'))
+    await payload.update({ collection: 'leads', id: lead.id, data: { offerViewCount: 1, status: 'offer_viewed' } as never, overrideAccess: true })
+    await waitFor(async () => (await rows(payload)).some((r) => r.kind === 'offer_view'))
+    await payload.update({ collection: 'leads', id: lead.id, data: { offerViewCount: 2 } as never, overrideAccess: true }) // second look
+    await new Promise((r) => setTimeout(r, 100))
+    const views = (await rows(payload)).filter((r) => r.kind === 'offer_view')
+    expect(views).toEqual([expect.objectContaining({ key: `offer:${lead.id}`, first_name: 'Bisi', course_title: 'Data Analysis' })])
+    expect(push.calls).toHaveLength(0)
+  })
+
+  it('backfills applicants who already viewed their offer', async () => {
+    const viewed = await payload.create({ collection: 'leads', data: { firstName: 'Seun', email: 'seun@example.test', phone: '+2348031234502', source: 'apply', course: courseId, offerViewCount: 3 } as never, overrideAccess: true })
+    await payload.create({ collection: 'leads', data: { firstName: 'Ngozi', email: 'ngozi@example.test', phone: '+2348031234503', source: 'apply' } as never, overrideAccess: true })
+    await new Promise((r) => setTimeout(r, 150))
+    await execute(payload, sql`DELETE FROM pulse_events WHERE kind = 'offer_view'`)
+    const db = { execute: (q: unknown) => execute(payload, q as never) }
+    await offerMigration.up({ db } as never)
+    await offerMigration.up({ db } as never) // safe to re-run
+    const views = (await rows(payload)).filter((r) => r.kind === 'offer_view')
+    expect(views).toEqual([expect.objectContaining({ key: `offer:${viewed.id}`, first_name: 'Seun', course_title: 'Data Analysis' })])
+    const s = await getPulseSummary(payload)
+    expect(s.counts.offer_view.total).toBe(1)
   })
 
   it('removes a device the push service says is gone', async () => {

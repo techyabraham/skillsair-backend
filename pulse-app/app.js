@@ -2,7 +2,7 @@
 const API = '/api'
 const POLL_MS = 20_000
 const STORE = 'pulse.auth'
-const COLORS = { enrolment: '#339900', registration: '#FFD600', renewal: '#D50000' }
+const COLORS = { enrolment: '#339900', registration: '#FFD600', offer_view: '#F97316', renewal: '#D50000' }
 
 const $ = (sel, root = document) => root.querySelector(sel)
 const state = { period: 'today', summary: null, lastEnrolmentId: null, lastFetch: 0, timer: null }
@@ -129,13 +129,14 @@ function describe(item) {
   const detail = [item.courseTitle, item.amount ? naira(item.amount) : ''].filter(Boolean).map(escapeHtml).join(', ')
   if (item.kind === 'enrolment') return [`${who} enrolled`, detail]
   if (item.kind === 'renewal') return [`${who} renewed`, detail]
+  if (item.kind === 'offer_view') return [`${who} viewed their offer`, escapeHtml(item.courseTitle || '')]
   return [`${who} registered`, '']
 }
 
 function renderFeed(items) {
   const list = $('#feed')
   if (!items.length) {
-    list.innerHTML = '<li class="empty">Nothing yet. New enrolments, registrations and renewals appear here as they happen.</li>'
+    list.innerHTML = '<li class="empty">Nothing yet. New enrolments, registrations, offer views and renewals appear here as they happen.</li>'
     return
   }
   list.innerHTML = items.slice(0, 20).map((item) => {

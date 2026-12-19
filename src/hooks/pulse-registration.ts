@@ -1,6 +1,6 @@
 import type { CollectionAfterChangeHook } from 'payload'
 import { afterCommit } from '../lib/after-commit.js'
-import { recordRegistration } from '../lib/pulse.js'
+import { recordOfferView, recordRegistration } from '../lib/pulse.js'
 
 /**
  * Pulse: a new applicant (leads) or learner account (users) is a registration, counted once per
@@ -18,5 +18,17 @@ export const pulseRegistration: CollectionAfterChangeHook = ({ doc, operation, r
       role: person.role ?? null,
     }),
   )
+  return doc
+}
+
+/** Pulse: an applicant opened their offer for the first time (offerViewCount went from 0 to 1+). */
+export const pulseOfferView: CollectionAfterChangeHook = ({ doc, previousDoc, req }) => {
+  const now = Number((doc as { offerViewCount?: number | null }).offerViewCount ?? 0)
+  const before = Number((previousDoc as { offerViewCount?: number | null } | undefined)?.offerViewCount ?? 0)
+  if (now > 0 && before === 0) {
+    const lead = doc as { id: number; firstName?: string; course?: unknown }
+    const payload = req.payload
+    afterCommit('pulse-offer-view', () => recordOfferView(payload, { id: lead.id, firstName: lead.firstName ?? null, course: lead.course }))
+  }
   return doc
 }

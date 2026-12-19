@@ -3,8 +3,8 @@
  */
 import { createHash } from 'node:crypto'
 
-export type PulseKind = 'enrolment' | 'renewal' | 'registration'
-export const PULSE_KINDS: readonly PulseKind[] = ['enrolment', 'renewal', 'registration']
+export type PulseKind = 'enrolment' | 'renewal' | 'registration' | 'offer_view'
+export const PULSE_KINDS: readonly PulseKind[] = ['enrolment', 'renewal', 'registration', 'offer_view']
 
 const HOUR = 60 * 60 * 1000
 const DAY = 24 * HOUR
@@ -18,6 +18,8 @@ export function registrationKey(email: string): string {
 
 export const enrolmentKey = (orderReference: string): string => `enrol:${orderReference}`
 export const renewalKey = (reference: string): string => `renewal:${reference}`
+/** One offer view per applicant: the first time they open their offer. */
+export const offerViewKey = (leadId: number | string): string => `offer:${leadId}`
 
 export interface PulseBounds {
   now: number
@@ -82,6 +84,9 @@ export function noticeText(event: PulseNotice): { title: string; body: string } 
   }
   if (event.kind === 'renewal') {
     return { title: `🔁 Renewal${money ? ` · ${money}` : ''}`, body: `${who} renewed ${what}.` }
+  }
+  if (event.kind === 'offer_view') {
+    return { title: '👀 Offer viewed', body: `${who} opened the ${what} offer.` }
   }
   return { title: '👋 New registration', body: `${who} just registered.` }
 }
