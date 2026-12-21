@@ -14,7 +14,8 @@ vi.mock('web-push', () => ({
   },
 }))
 
-const { getPulseSummary, recordPulse, recordPulseForLifecycle, recordRegistration, saveDevice } = await import('./pulse.js')
+const { clearFunnelCache, getPulseSummary, recordPulse, recordPulseForLifecycle, saveDevice } = await import('./pulse.js')
+const funnelMigration = await import('../payload-migrations/20261221_090000_pulse_funnel.js')
 const migration = await import('../payload-migrations/20261217_090000_pulse.js')
 
 const waitFor = async (check: () => Promise<boolean>) => {
@@ -49,16 +50,54 @@ describeWithDb('Pulse (owner numbers)', () => {
     return Number(row!.id)
   }
 
-  it('counts a new learner account once per email, and never staff', async () => {
-    await createTestUser(payload, { email: 'Ada@Example.test', firstName: 'Ada' })
-    await waitFor(async () => (await rows(payload)).length === 1)
-    await recordRegistration(payload, { email: ' ada@example.test', firstName: 'Ada' }) // same person applies later
+  const newLead = (data: Record<string, unknown>) =>
+    payload.create({ collection: 'leads', data: { phone: `+2348031${String(Math.floor(Math.random() * 1e6)).padStart(6, '0')}`, source: 'apply', ...data } as never, overrideAccess: true })
+
+  it('records each new applicant (with the form they used) and each new learner account, never staff', async () => {
+    const lead = await newLead({ firstName: 'Ada', email: 'ada@example.test', source: 'quiz', course: courseId })
+    const learner = await createTestUser(payload, { email: 'ada@example.test', firstName: 'Ada' })
     await createTestUser(payload, { email: 'boss@example.test', role: 'admin' })
+    await waitFor(async () => (await rows(payload)).length === 2)
     await new Promise((r) => setTimeout(r, 100))
-    const all = await rows(payload)
-    expect(all).toHaveLength(1)
-    expect(all[0]).toMatchObject({ kind: 'registration', first_name: 'Ada' })
-    expect(all[0]!.key).not.toContain('ada') // hashed, no email stored
+    const all = await execute<{ key: string; kind: string; source: string | null; course_title: string | null }>(payload, sql`SELECT key, kind, source, course_title FROM pulse_events ORDER BY id`)
+    expect(all).toEqual([
+      expect.objectContaining({ key: `applicant:${lead.id}`, kind: 'applicant', source: 'quiz', course_title: 'Data Analysis' }),
+      expect.objectContaining({ key: `account:${learner.id}`, kind: 'account' }),
+    ])
+  })
+
+  it('shows where people stopped, by where they came from', async () => {
+    await newLead({ firstName: 'Saw', email: 'saw@example.test', source: 'apply' }) // saw the offer, went back
+    await newLead({ firstName: 'Acc', email: 'acc@example.test', source: 'quiz' })
+    await createTestUser(payload, { email: 'acc@example.test' }) // account, stopped at payment (linked by email)
+    const payer = await createTestUser(payload, { email: 'pay@example.test' })
+    await newLead({ firstName: 'Pay', email: 'pay@example.test', source: 'apply', user: payer.id })
+    await insertOrder(payer.id, 'SAS-PAID-1') // paid
+    await newLead({ firstName: 'Cur', email: 'cur@example.test', source: 'curriculum_request' })
+    await createTestUser(payload, { email: 'direct@example.test' }) // account without applying
+    await createTestUser(payload, { email: 'staff@example.test', role: 'admin' }) // not counted
+    clearFunnelCache()
+    const s = await getPulseSummary(payload)
+    expect(s.funnel.total).toEqual([
+      { source: 'apply', details: 1, account: 0, paid: 1 },
+      { source: 'quiz', details: 0, account: 1, paid: 0 },
+      { source: 'curriculum_request', details: 1, account: 0, paid: 0 },
+      { source: 'direct', details: 0, account: 1, paid: 0 },
+    ])
+    expect(s.funnel.today).toEqual(s.funnel.total)
+  })
+
+  it('backfills applicants and accounts with their exact times', async () => {
+    const lead = await newLead({ firstName: 'Old', email: 'oldlead@example.test', source: 'contact' })
+    const learner = await createTestUser(payload, { email: 'oldacc@example.test' })
+    await createTestUser(payload, { email: 'staff2@example.test', role: 'admin' })
+    await new Promise((r) => setTimeout(r, 150))
+    await execute(payload, sql`TRUNCATE pulse_events`)
+    const db = { execute: (q: unknown) => execute(payload, q as never) }
+    await funnelMigration.up({ db } as never)
+    await funnelMigration.up({ db } as never) // safe to re-run
+    const all = await execute<{ key: string; source: string | null }>(payload, sql`SELECT key, source FROM pulse_events ORDER BY key`)
+    expect(all).toEqual([{ key: `account:${learner.id}`, source: null }, { key: `applicant:${lead.id}`, source: 'contact' }])
   })
 
   it('records an enrolment from the payment event once, and notifies admin devices', async () => {
@@ -98,7 +137,7 @@ describeWithDb('Pulse (owner numbers)', () => {
     await migration.up({ db: { execute: (q: unknown) => execute(payload, q as never) } } as never) // safe to re-run
 
     const all = await rows(payload)
-    expect(all.map((r) => r.kind).sort()).toEqual(['enrolment', 'registration', 'renewal'])
+    expect(all.map((r) => r.kind).filter((k) => k !== 'account').sort()).toEqual(['enrolment', 'registration', 'renewal']) // first release's backfill
     expect(all.map((r) => r.key)).toEqual(expect.arrayContaining(['enrol:SAS-OLD-1', 'renewal:SAS-OLD-2']))
     expect(push.calls).toHaveLength(0)
   })
@@ -110,12 +149,12 @@ describeWithDb('Pulse (owner numbers)', () => {
     await recordPulse(payload, { key: 'e3', kind: 'enrolment', occurredAt: '2026-12-16T20:00:00Z', amount: 2500 }) // yesterday, later
     await recordPulse(payload, { key: 'e4', kind: 'enrolment', occurredAt: '2026-11-20T09:00:00Z', amount: 2500 }) // last month
     await recordPulse(payload, { key: 'r1', kind: 'renewal', occurredAt: '2026-12-17T09:00:00Z', amount: 3148 })
-    await recordPulse(payload, { key: 'g1', kind: 'registration', occurredAt: '2026-12-16T23:30:00Z' }) // 00:30 Lagos today
+    await recordPulse(payload, { key: 'g1', kind: 'applicant', occurredAt: '2026-12-16T23:30:00Z' }) // 00:30 Lagos today
 
     const s = await getPulseSummary(payload, now)
     expect(s.counts.enrolment).toMatchObject({ today: 1, yesterday: 2, yesterdaySoFar: 1, month: 3, previousMonth: 1, total: 4 })
     expect(s.counts.renewal.today).toBe(1)
-    expect(s.counts.registration.today).toBe(1)
+    expect(s.counts.applicant.today).toBe(1)
     expect(s.counts.enrolment.daily.slice(-2)).toEqual([2, 1])
     expect(s.revenue).toEqual({ today: 6148, month: 11148 })
     expect(s.recent[0]).toMatchObject({ kind: 'renewal', amount: 3148 }) // newest first

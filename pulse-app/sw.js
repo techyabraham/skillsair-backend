@@ -1,5 +1,5 @@
 // SkillsAir Pulse service worker: offline shell and enrolment notifications.
-const CACHE = 'pulse-v3'
+const CACHE = 'pulse-v4'
 const SHELL = ['./', 'index.html', 'app.css', 'app.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/badge-96.png', 'fonts/space-grotesk-latin-400-normal.woff2', 'fonts/space-grotesk-latin-500-normal.woff2', 'fonts/space-grotesk-latin-700-normal.woff2']
 
 self.addEventListener('install', (event) => {

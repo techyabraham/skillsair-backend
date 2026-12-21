@@ -49,7 +49,7 @@
       <span class="wordmark">Skills<span>Air</span></span>
     </div>
     <h1 class="signin-title">Pulse</h1>
-    <p class="signin-lede">Your enrolments, registrations and renewals, as they happen. Sign in with your SkillsAir admin account.</p>
+    <p class="signin-lede">Who came in, where they stopped and who paid, as it happens. Sign in with your SkillsAir admin account.</p>
     <form id="signin-form" novalidate>
       <label for="email">Email</label>
       <input id="email" name="email" type="email" autocomplete="username" required>
@@ -84,9 +84,16 @@
         <p class="compare" data-compare></p>
         <div class="spark" data-spark aria-hidden="true"></div>
       </article>
-      <article class="metric" data-kind="registration" style="--bar: #FFD600">
+      <article class="metric" data-kind="applicant" style="--bar: #FFD600">
         <span class="bar" aria-hidden="true"></span>
-        <h2>Registrations</h2>
+        <h2>Gave their details</h2>
+        <p class="value" data-value>–</p>
+        <p class="compare" data-compare></p>
+        <div class="spark" data-spark aria-hidden="true"></div>
+      </article>
+      <article class="metric" data-kind="account" style="--bar: #F97316">
+        <span class="bar" aria-hidden="true"></span>
+        <h2>Created an account</h2>
         <p class="value" data-value>–</p>
         <p class="compare" data-compare></p>
         <div class="spark" data-spark aria-hidden="true"></div>
@@ -99,6 +106,24 @@
         <div class="spark" data-spark aria-hidden="true"></div>
       </article>
       <p class="revenue" id="revenue"></p>
+    </section>
+
+    <section class="funnel" aria-labelledby="funnel-title">
+      <h2 id="funnel-title">Where people stopped</h2>
+      <p class="funnel-lede" id="funnel-lede"></p>
+      <label class="source-pick">
+        <span>Came from</span>
+        <select id="source-filter"><option value="all">Anywhere</option></select>
+      </label>
+      <ul class="stages" id="stages"></ul>
+
+      <h3 class="sources-title">Where they came from</h3>
+      <ul class="sources" id="sources"></ul>
+      <p class="legend" aria-hidden="true">
+        <span><i style="background:#FFD600"></i>Went back</span>
+        <span><i style="background:#F97316"></i>Stopped at payment</span>
+        <span><i style="background:#339900"></i>Paid</span>
+      </p>
     </section>
 
     <section class="feed" aria-labelledby="feed-title">

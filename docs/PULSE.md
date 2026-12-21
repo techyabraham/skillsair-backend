@@ -1,17 +1,36 @@
 # Pulse: the owner's live numbers app
 
 Pulse is a small installable web app (PWA) at **`https://kiwi.skillsair.com/pulse/`** (staging:
-`https://staging-api.skillsair.com/pulse/`). It shows three numbers as they happen, and sends a
-phone notification for every new enrolment.
+`https://staging-api.skillsair.com/pulse/`). It shows who came in, where they stopped and who paid, as it happens, and sends a phone
+notification for every new enrolment.
+
+### Live numbers (Today / This month / All time, vs the same point yesterday or last month, 14-day bars)
 
 | Number | What counts |
 |---|---|
-| **Enrolments** | A successful subscription or programme payment that starts access (new learners and returning learners who pay again). Not month-by-month renewals, not certificate fees. |
-| **Registrations** | The first time an email address enters SkillsAir, as an applicant (lead) or a learner account. Counted once per person, ever. Staff accounts are not counted. |
+| **Enrolments** | A successful subscription or programme payment that starts access (new learners and returning learners who pay again). Not month-by-month renewals, not certificate fees. Push alert for each one. |
+| **Gave their details** | A new applicant: someone who typed in their name, email and phone on any form (offer page, career quiz, curriculum request, contact form, employer enquiry). One per applicant, at the moment they submitted. |
+| **Created an account** | A learner created their SkillsAir account. Staff accounts are not counted. |
 | **Renewals** | A paid monthly renewal: card renewals charged by Paystack and transfer renewals paid month by month. |
 
-Each number shows today, this month and all time, compared with the same point yesterday or last
-month, plus the last 14 days. Revenue (enrolments + renewals) is shown for today and the month.
+Revenue (enrolments + renewals) is shown for today and the month.
+
+### Where people stopped
+
+Everyone who **came in** during the chosen period (an applicant, or an account made without
+applying: "Signed up directly"), split by **where they are now**:
+
+- **Saw the offer, went back** (for other forms: gave details, went back): no account yet.
+- **Created an account, stopped at payment**: an account, but no successful subscription or
+  programme payment.
+- **Paid**: the applicant is marked paid, or their account has a successful payment.
+
+"Came from" filters by form; "Where they came from" lists each form with its three-stage split
+(tap a form to filter). This is computed live from `leads`, `users` and `orders` (a person's
+account is linked by `leads.user_id` or the same email), cached for 15 seconds.
+
+The first release counted "Registrations" (one per email). That number is replaced by the two
+above; its old rows stay in `pulse_events`, unused.
 
 ## How it works
 
@@ -19,7 +38,8 @@ month, plus the last 14 days. Revenue (enrolments + renewals) is shown for today
   counts twice) is written from:
   - the lifecycle events billing already raises (`first_payment_success`, `resubscribed`,
     `renewal_success`), in `src/lib/lifecycle/events.ts`;
-  - an `afterChange` hook on `leads` and `users` (create only), after the save commits.
+  - `afterChange` hooks (create only) on `leads` (applicant, with the form in `source`) and
+    `users` (account), after the save commits (`src/hooks/pulse-people.ts`).
   Recording never throws, so Pulse can't affect a payment, signup or email.
 - **`GET /api/pulse/summary`**: admins only (normal `/api/auth/login` token). The app polls it
   every 20 seconds while open, and immediately when the phone comes back to it.
@@ -32,6 +52,8 @@ month, plus the last 14 days. Revenue (enrolments + renewals) is shown for today
 The migration (`20261217_090000_pulse`) creates the tables and backfills history:
 enrolments and transfer renewals from `orders`, registrations from `leads` and `users`.
 **Card renewals before this release left no record, so renewal history starts on the deploy day.**
+Migration `20261221_090000_pulse_funnel` adds applicants and accounts, backfilled with their exact
+creation times.
 
 ## Setting it up
 

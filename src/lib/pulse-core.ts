@@ -3,21 +3,45 @@
  */
 import { createHash } from 'node:crypto'
 
-export type PulseKind = 'enrolment' | 'renewal' | 'registration'
-export const PULSE_KINDS: readonly PulseKind[] = ['enrolment', 'renewal', 'registration']
+/**
+ * The live numbers. 'registration' (one per email, the first release) is no longer recorded or
+ * shown: applicants and accounts replace it. Its old rows stay in the table, unused.
+ */
+export type PulseKind = 'enrolment' | 'renewal' | 'applicant' | 'account'
+export const PULSE_KINDS: readonly PulseKind[] = ['enrolment', 'renewal', 'applicant', 'account']
+
+/** Where an applicant came from (leads.source), plus people who made an account without applying. */
+export const SOURCES = ['apply', 'quiz', 'curriculum_request', 'contact', 'employer', 'other', 'direct'] as const
+export type PulseSource = (typeof SOURCES)[number]
+export const SOURCE_LABELS: Record<PulseSource, string> = {
+  apply: 'Offer page',
+  quiz: 'Career quiz',
+  curriculum_request: 'Curriculum request',
+  contact: 'Contact form',
+  employer: 'Employer enquiry',
+  other: 'Other',
+  direct: 'Signed up directly',
+}
+export const asSource = (value: unknown): PulseSource =>
+  (SOURCES as readonly string[]).includes(String(value)) ? (value as PulseSource) : 'other'
+
+/** Where a person is now: gave details only, made an account but hasn't paid, or paid. */
+export type FunnelStage = 'details' | 'account' | 'paid'
 
 const HOUR = 60 * 60 * 1000
 const DAY = 24 * HOUR
 /** Lagos is UTC+1 all year (no daylight saving). */
 const LAGOS_OFFSET = HOUR
 
-/** One registration per email address, ever. Hashed so the events table holds no email. */
+/** First release: one registration per email address, hashed. Kept for the backfill check. */
 export function registrationKey(email: string): string {
   return `reg:${createHash('sha256').update(email.trim().toLowerCase(), 'utf8').digest('hex')}`
 }
 
 export const enrolmentKey = (orderReference: string): string => `enrol:${orderReference}`
 export const renewalKey = (reference: string): string => `renewal:${reference}`
+export const applicantKey = (leadId: number | string): string => `applicant:${leadId}`
+export const accountKey = (userId: number | string): string => `account:${userId}`
 
 export interface PulseBounds {
   now: number
@@ -83,5 +107,6 @@ export function noticeText(event: PulseNotice): { title: string; body: string } 
   if (event.kind === 'renewal') {
     return { title: `🔁 Renewal${money ? ` · ${money}` : ''}`, body: `${who} renewed ${what}.` }
   }
-  return { title: '👋 New registration', body: `${who} just registered.` }
+  if (event.kind === 'account') return { title: '🔑 New account', body: `${who} created an account.` }
+  return { title: '👋 New applicant', body: `${who} gave their details${event.courseTitle ? ` for ${what}` : ''}.` }
 }
