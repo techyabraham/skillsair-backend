@@ -2,10 +2,15 @@
 const API = '/api'
 const POLL_MS = 20_000
 const STORE = 'pulse.auth'
-const COLORS = { enrolment: '#339900', registration: '#FFD600', renewal: '#D50000' }
+const COLORS = { enrolment: '#339900', applicant: '#FFD600', account: '#F97316', renewal: '#D50000' }
+const SOURCE_LABELS = {
+  apply: 'Offer page', quiz: 'Career quiz', curriculum_request: 'Curriculum request',
+  contact: 'Contact form', employer: 'Employer enquiry', other: 'Other', direct: 'Signed up directly',
+}
+const STAGE_COLORS = { details: '#FFD600', account: '#F97316', paid: '#339900' }
 
 const $ = (sel, root = document) => root.querySelector(sel)
-const state = { period: 'today', summary: null, lastEnrolmentId: null, lastFetch: 0, timer: null }
+const state = { period: 'today', source: 'all', summary: null, lastEnrolmentId: null, lastFetch: 0, timer: null }
 
 /* ---------------------------------------------------------------- auth */
 
@@ -111,7 +116,54 @@ function render() {
   $('#revenue').innerHTML = state.period === 'total'
     ? ''
     : `<strong>${naira(money)}</strong> from enrolments and renewals ${state.period === 'today' ? 'today' : 'this month'}`
+  renderFunnel()
   renderFeed(s.recent)
+}
+
+const pct = (n, of) => (of ? Math.round((n / of) * 100) : 0)
+
+function renderFunnel() {
+  const rows = state.summary?.funnel?.[state.period] ?? []
+  const when = { today: 'today', month: 'this month', total: 'since SkillsAir began' }[state.period]
+  const everyone = rows.reduce((a, r) => a + r.details + r.account + r.paid, 0)
+  $('#funnel-lede').textContent = `${plural(everyone, 'person', 'people')} came in ${when}. This is where each of them is now.`
+
+  // Source picker: the sources seen in this period, keeping the current choice if it's gone.
+  const select = $('#source-filter')
+  const options = ['all', ...rows.map((r) => r.source)]
+  if (state.source !== 'all' && !options.includes(state.source)) options.push(state.source)
+  select.innerHTML = options.map((s) => `<option value="${s}">${s === 'all' ? 'Anywhere' : SOURCE_LABELS[s] || s}</option>`).join('')
+  select.value = state.source
+
+  const pick = state.source === 'all' ? rows : rows.filter((r) => r.source === state.source)
+  const sum = pick.reduce((a, r) => ({ details: a.details + r.details, account: a.account + r.account, paid: a.paid + r.paid }), { details: 0, account: 0, paid: 0 })
+  const total = sum.details + sum.account + sum.paid
+  const sawOffer = state.source === 'all' || state.source === 'apply' || state.source === 'quiz'
+  const stages = [
+    ['details', state.source === 'direct' ? 'Gave details, went back' : sawOffer ? 'Saw the offer, went back' : 'Gave details, went back'],
+    ['account', 'Created an account, stopped at payment'],
+    ['paid', 'Paid'],
+  ]
+  $('#stages').innerHTML = total
+    ? stages.map(([key, label]) => `<li>
+        <span class="label">${label}</span>
+        <span class="num">${sum[key].toLocaleString('en-NG')}<small>${pct(sum[key], total)}%</small></span>
+        <span class="track"><span class="fill" style="width:${pct(sum[key], total)}%;background:${STAGE_COLORS[key]}"></span></span>
+      </li>`).join('')
+    : `<li class="empty">Nobody came in from here ${when}.</li>`
+
+  $('#sources').innerHTML = rows.length
+    ? [...rows].sort((a, b) => (b.details + b.account + b.paid) - (a.details + a.account + a.paid)).map((r) => {
+        const n = r.details + r.account + r.paid
+        const seg = (k) => `<i style="width:${(r[k] / n) * 100}%;background:${STAGE_COLORS[k]}"></i>`
+        return `<li><button type="button" data-source="${r.source}" aria-pressed="${state.source === r.source}">
+          <span class="name">${SOURCE_LABELS[r.source] || r.source}</span>
+          <span class="total">${n.toLocaleString('en-NG')}</span>
+          <span class="split" aria-hidden="true">${seg('details')}${seg('account')}${seg('paid')}</span>
+          <span class="nums">${r.details.toLocaleString('en-NG')} went back · ${r.account.toLocaleString('en-NG')} stopped at payment · ${r.paid.toLocaleString('en-NG')} paid</span>
+        </button></li>`
+      }).join('')
+    : `<li class="empty">Nobody yet ${when}.</li>`
 }
 
 function ago(iso) {
@@ -129,13 +181,16 @@ function describe(item) {
   const detail = [item.courseTitle, item.amount ? naira(item.amount) : ''].filter(Boolean).map(escapeHtml).join(', ')
   if (item.kind === 'enrolment') return [`${who} enrolled`, detail]
   if (item.kind === 'renewal') return [`${who} renewed`, detail]
-  return [`${who} registered`, '']
+  if (item.kind === 'account') return [`${who} created an account`, '']
+  const from = SOURCE_LABELS[item.source] || ''
+  const verb = { apply: 'applied', quiz: 'took the career quiz', curriculum_request: 'asked for a curriculum', contact: 'sent a message', employer: 'made an employer enquiry' }[item.source] || 'gave their details'
+  return [`${who} ${verb}`, [from, item.courseTitle].filter(Boolean).map(escapeHtml).join(', ')]
 }
 
 function renderFeed(items) {
   const list = $('#feed')
   if (!items.length) {
-    list.innerHTML = '<li class="empty">Nothing yet. New enrolments, registrations and renewals appear here as they happen.</li>'
+    list.innerHTML = '<li class="empty">Nothing yet. New applicants, accounts, enrolments and renewals appear here as they happen.</li>'
     return
   }
   list.innerHTML = items.slice(0, 20).map((item) => {
@@ -367,6 +422,14 @@ for (const tab of document.querySelectorAll('.period button')) {
 }
 $('#signin-form').addEventListener('submit', signIn)
 $('#signout').addEventListener('click', () => signOut())
+$('#source-filter').addEventListener('change', (event) => { state.source = event.target.value; renderFunnel() })
+$('#sources').addEventListener('click', (event) => {
+  const button = event.target.closest('button[data-source]')
+  if (!button) return
+  state.source = state.source === button.dataset.source ? 'all' : button.dataset.source
+  renderFunnel()
+  $('#funnel-title').scrollIntoView({ behavior: 'smooth', block: 'start' })
+})
 $('#alerts-on').addEventListener('click', alertsOn)
 $('#alerts-off').addEventListener('click', alertsOff)
 $('#alerts-test').addEventListener('click', alertsTest)

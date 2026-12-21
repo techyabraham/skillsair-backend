@@ -6,7 +6,7 @@ import { getMyLeadEndpoint, startMyApplicationEndpoint, updateMyLeadEndpoint } f
 import { resumeLeadEndpoint } from '../endpoints/leads/resume.js'
 import { leadDoneEndpoint, leadUnsubscribeEndpoint, leadWhatsAppReplyEndpoint } from '../endpoints/leads/admin-actions.js'
 import { STUDIO_GROUP } from '../admin/studio-config.js'
-import { pulseRegistration } from '../hooks/pulse-registration.js'
+import { pulseApplicant } from '../hooks/pulse-people.js'
 
 const isAdmin = ({ req }: { req: { user?: unknown } }) =>
   (req.user as { role?: string } | null | undefined)?.role === 'admin'
@@ -56,7 +56,7 @@ export const Leads: CollectionConfig = {
   },
   hooks: {
     beforeValidate: [prepareLead],
-    afterChange: [pulseRegistration],
+    afterChange: [pulseApplicant],
   },
   fields: [
     { name: 'profile', type: 'ui', admin: { disableListColumn: true, components: { Field: '/src/admin/edit/lead#LeadProfile' } } },

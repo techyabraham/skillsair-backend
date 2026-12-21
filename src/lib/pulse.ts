@@ -13,13 +13,18 @@ import { logger } from './logger.js'
 import type { LifecycleEvent } from './lifecycle/events.js'
 import {
   PULSE_KINDS,
+  SOURCES,
+  accountKey,
+  applicantKey,
+  asSource,
   chartDays,
   enrolmentKey,
   noticeText,
   pulseBounds,
-  registrationKey,
   renewalKey,
+  type FunnelStage,
   type PulseKind,
+  type PulseSource,
 } from './pulse-core.js'
 
 type Row = Record<string, unknown>
@@ -45,6 +50,7 @@ export interface PulseRecord {
   amount?: number | null
   courseTitle?: string | null
   firstName?: string | null
+  source?: string | null
 }
 
 /** Inserts the event once (by key). Returns true when it is new. Never throws. */
@@ -55,9 +61,9 @@ export async function recordPulse(payload: Payload, event: PulseRecord): Promise
     const rows = await query<{ id: number }>(
       payload,
       sql`
-      INSERT INTO pulse_events (key, kind, occurred_at, amount, course_title, first_name)
+      INSERT INTO pulse_events (key, kind, occurred_at, amount, course_title, first_name, source)
       VALUES (${event.key}, ${event.kind}, ${occurredAt.toISOString()}::timestamptz, ${event.amount ?? null},
-              ${event.courseTitle ?? null}, ${event.firstName ?? null})
+              ${event.courseTitle ?? null}, ${event.firstName ?? null}, ${event.source ?? null})
       ON CONFLICT (key) DO NOTHING
       RETURNING id`,
     )
@@ -72,19 +78,39 @@ export async function recordPulse(payload: Payload, event: PulseRecord): Promise
   }
 }
 
-/** A new applicant or learner account. Staff accounts are not registrations. */
-export async function recordRegistration(
+async function courseTitle(payload: Payload, course: unknown): Promise<string | null> {
+  const id = typeof course === 'object' && course !== null ? (course as { id?: unknown }).id : course
+  if (id === undefined || id === null || id === '' || !Number.isFinite(Number(id))) return null
+  try {
+    const [row] = await query<{ title: string } & Row>(payload, sql`SELECT title FROM courses WHERE id = ${Number(id)}`)
+    return row?.title ?? null
+  } catch {
+    return null
+  }
+}
+
+/** Someone gave their details (a new applicant, from any form). Once per applicant. */
+export async function recordApplicant(
   payload: Payload,
-  person: { email?: string | null; firstName?: string | null; createdAt?: string | null; role?: string | null },
+  lead: { id: number | string; firstName?: string | null; source?: string | null; course?: unknown; createdAt?: string | null },
 ): Promise<void> {
-  if (!person.email) return
-  if (person.role && person.role !== 'student') return
   await recordPulse(payload, {
-    key: registrationKey(person.email),
-    kind: 'registration',
-    occurredAt: person.createdAt ?? null,
-    firstName: person.firstName ?? null,
+    key: applicantKey(lead.id),
+    kind: 'applicant',
+    occurredAt: lead.createdAt ?? null,
+    firstName: lead.firstName ?? null,
+    source: asSource(lead.source ?? 'apply'),
+    courseTitle: await courseTitle(payload, lead.course),
   })
+}
+
+/** A learner created their SkillsAir account. Staff accounts don't count. */
+export async function recordAccount(
+  payload: Payload,
+  user: { id: number | string; firstName?: string | null; role?: string | null; createdAt?: string | null },
+): Promise<void> {
+  if (user.role && user.role !== 'student') return
+  await recordPulse(payload, { key: accountKey(user.id), kind: 'account', occurredAt: user.createdAt ?? null, firstName: user.firstName ?? null })
 }
 
 interface OrderFacts {
@@ -163,15 +189,85 @@ export interface PulseFeedItem {
   amount: number | null
   courseTitle: string | null
   firstName: string | null
+  source: PulseSource | null
 }
+
+export interface FunnelRow {
+  source: PulseSource
+  /** Gave their details and went no further (for the offer page and quiz: saw the offer, went back). */
+  details: number
+  /** Created an account, stopped at payment. */
+  account: number
+  paid: number
+}
+export type FunnelPeriod = 'today' | 'month' | 'total'
 
 export interface PulseSummary {
   asOf: string
   days: string[]
   counts: Record<PulseKind, PulseCounts>
   revenue: { today: number; month: number }
+  /** Everyone who came in during each period, by where they came from and where they are now. */
+  funnel: Record<FunnelPeriod, FunnelRow[]>
   recent: PulseFeedItem[]
   lastId: number
+}
+
+let funnelCache: { key: string; at: number; value: Record<FunnelPeriod, FunnelRow[]> } | null = null
+const FUNNEL_TTL_MS = 15_000
+/** For tests. */
+export function clearFunnelCache(): void { funnelCache = null }
+
+/**
+ * Where people stopped. A person is an applicant (leads, any form), or a learner account with no
+ * applicant record ("signed up directly"); they arrived when that record was created. Their stage
+ * now: paid (the applicant is marked paid, or their account has a successful subscription or
+ * programme payment), account (an account but no payment), or details (neither).
+ */
+export async function getFunnel(payload: Payload, now = Date.now()): Promise<Record<FunnelPeriod, FunnelRow[]>> {
+  const b = pulseBounds(now)
+  const key = `${b.todayStart}`
+  if (funnelCache && funnelCache.key === key && now - funnelCache.at < FUNNEL_TTL_MS) return funnelCache.value
+  const rows = await query<Row>(
+    payload,
+    sql`
+    WITH people AS (
+      SELECT l.source::text AS source, l.created_at AS arrived_at, coalesce(l.user_id, u.id) AS user_id,
+             (l.status::text = 'paid') AS lead_paid
+      FROM leads l
+      LEFT JOIN users u ON l.user_id IS NULL AND l.email IS NOT NULL AND lower(u.email) = lower(l.email) AND u.role = 'student'
+      UNION ALL
+      SELECT 'direct', u.created_at, u.id, false
+      FROM users u
+      WHERE u.role = 'student'
+        AND NOT EXISTS (SELECT 1 FROM leads l WHERE l.user_id = u.id)
+        AND NOT EXISTS (SELECT 1 FROM leads l WHERE lower(l.email) = lower(u.email))
+    ),
+    paid AS (SELECT DISTINCT user_id FROM orders WHERE status = 'success' AND type IN ('subscription', 'course')),
+    staged AS (
+      SELECT p.source, p.arrived_at,
+        CASE WHEN p.lead_paid OR pd.user_id IS NOT NULL THEN 'paid' WHEN p.user_id IS NOT NULL THEN 'account' ELSE 'details' END AS stage
+      FROM people p LEFT JOIN paid pd ON pd.user_id = p.user_id
+    )
+    SELECT source, stage,
+      count(*) FILTER (WHERE arrived_at >= ${iso(b.todayStart)}::timestamptz)::int AS today,
+      count(*) FILTER (WHERE arrived_at >= ${iso(b.monthStart)}::timestamptz)::int AS month,
+      count(*)::int AS total
+    FROM staged GROUP BY 1, 2`,
+  )
+  const value = {} as Record<FunnelPeriod, FunnelRow[]>
+  for (const period of ['today', 'month', 'total'] as const) {
+    value[period] = SOURCES.map((source) => {
+      const row: FunnelRow = { source, details: 0, account: 0, paid: 0 }
+      for (const r of rows) {
+        if (asSource(r.source) !== source) continue
+        row[r.stage as FunnelStage] += num(r[period])
+      }
+      return row
+    }).filter((row) => row.details + row.account + row.paid > 0)
+  }
+  funnelCache = { key, at: now, value }
+  return value
 }
 
 export async function getPulseSummary(payload: Payload, now = Date.now()): Promise<PulseSummary> {
@@ -179,7 +275,8 @@ export async function getPulseSummary(payload: Payload, now = Date.now()): Promi
   const days = chartDays(now)
   const between = (from: number, to: number) =>
     sql`count(*) FILTER (WHERE occurred_at >= ${iso(from)}::timestamptz AND occurred_at < ${iso(to)}::timestamptz)::int`
-  const [counts, daily, revenue, recent] = await Promise.all([
+  const kinds = sql.raw(PULSE_KINDS.map((k) => `'${k}'`).join(', '))
+  const [counts, daily, revenue, recent, funnel] = await Promise.all([
     query<Row>(
       payload,
       sql`SELECT kind,
@@ -190,12 +287,12 @@ export async function getPulseSummary(payload: Payload, now = Date.now()): Promi
         ${between(b.previousMonthStart, b.monthStart)} AS previous_month,
         ${between(b.previousMonthStart, b.previousMonthSameTime + 1)} AS previous_month_so_far,
         count(*)::int AS total
-      FROM pulse_events GROUP BY kind`,
+      FROM pulse_events WHERE kind IN (${kinds}) GROUP BY kind`,
     ),
     query<Row>(
       payload,
       sql`SELECT kind, to_char((occurred_at AT TIME ZONE 'UTC') + interval '1 hour', 'YYYY-MM-DD') AS day, count(*)::int AS n
-      FROM pulse_events WHERE occurred_at >= ${iso(b.chartStart)}::timestamptz GROUP BY 1, 2`,
+      FROM pulse_events WHERE kind IN (${kinds}) AND occurred_at >= ${iso(b.chartStart)}::timestamptz GROUP BY 1, 2`,
     ),
     query<Row>(
       payload,
@@ -206,9 +303,10 @@ export async function getPulseSummary(payload: Payload, now = Date.now()): Promi
     ),
     query<Row>(
       payload,
-      sql`SELECT id, kind, occurred_at, amount::float AS amount, course_title, first_name
-      FROM pulse_events ORDER BY occurred_at DESC, id DESC LIMIT 30`,
+      sql`SELECT id, kind, occurred_at, amount::float AS amount, course_title, first_name, source
+      FROM pulse_events WHERE kind IN (${kinds}) ORDER BY occurred_at DESC, id DESC LIMIT 30`,
     ),
+    getFunnel(payload, now),
   ])
 
   const result = {} as Record<PulseKind, PulseCounts>
@@ -226,12 +324,13 @@ export async function getPulseSummary(payload: Payload, now = Date.now()): Promi
       daily: days.map((day) => byDay.get(day) ?? 0),
     }
   }
-  const [lastRow] = await query<{ id: number }>(payload, sql`SELECT coalesce(max(id), 0)::int AS id FROM pulse_events`)
+  const [lastRow] = await query<{ id: number }>(payload, sql`SELECT coalesce(max(id), 0)::int AS id FROM pulse_events WHERE kind IN (${kinds})`)
   return {
     asOf: iso(now),
     days,
     counts: result,
     revenue: { today: num(revenue[0]?.today), month: num(revenue[0]?.month) },
+    funnel,
     recent: recent.map((r) => ({
       id: num(r.id),
       kind: r.kind as PulseKind,
@@ -239,6 +338,7 @@ export async function getPulseSummary(payload: Payload, now = Date.now()): Promi
       amount: r.amount === null ? null : num(r.amount),
       courseTitle: (r.course_title as string | null) ?? null,
       firstName: (r.first_name as string | null) ?? null,
+      source: r.source ? asSource(r.source) : null,
     })),
     lastId: num(lastRow?.id),
   }

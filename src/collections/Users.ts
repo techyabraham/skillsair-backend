@@ -2,7 +2,7 @@ import type { CollectionConfig, FieldAccess } from 'payload'
 import { encryptField, decryptField, validateEncryptedE164 } from '../utils/sanitize.js'
 import { usersBeforeCreate } from '../hooks/users/beforeCreate.js'
 import { usersAfterCreate } from '../hooks/users/afterCreate.js'
-import { pulseRegistration } from '../hooks/pulse-registration.js'
+import { pulseAccount } from '../hooks/pulse-people.js'
 import { resolveAuthUser } from '../middleware/authenticate.js'
 import { STUDIO_GROUP } from '../admin/studio-config.js'
 
@@ -42,7 +42,7 @@ export const Users: CollectionConfig = {
   },
   hooks: {
     beforeChange: [usersBeforeCreate],
-    afterChange: [usersAfterCreate, pulseRegistration],
+    afterChange: [usersAfterCreate, pulseAccount],
   },
   fields: [
     { name: 'learner360', type: 'ui', admin: { disableListColumn: true, components: { Field: '/src/admin/edit/learner#Learner360' } } },
