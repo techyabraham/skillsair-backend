@@ -17,9 +17,12 @@ import { oneOffCharge, planCharge } from '../../lib/scholarship-tiers.js'
 import { prepareSubscriptionCheckout, rollbackCheckout, type PreparedCheckout } from '../../lib/subscription-checkout.js'
 import { attachOrder } from '../../lib/coupons.js'
 import { closeReplacedOrder } from '../../lib/order-replace.js'
+import { cleanAdContext } from '../../lib/meta-capi.js'
 
 const initiateSchema = z.object({
   attribution: z.string().max(1000).optional(),
+  // Meta ads measurement: cookie choice and browser details from the website (see meta-capi.ts).
+  adContext: z.unknown().optional(),
   type: z.enum(['course', 'subscription']),
   courseId: z.string().optional(),
   planId: z.string().optional(),
@@ -167,6 +170,7 @@ async function handler(req: PayloadRequest): Promise<Response> {
   await attributeUser(payload, { userId: user.id, value: body.attribution, source: 'cookie_checkout' })
   const snapshot = await attributionSnapshot(payload, user.id)
   const reference = generatePaystackReference(body.type, user.id)
+  const adContext = cleanAdContext(body.adContext)
 
   try {
     const order = await payload.create({
@@ -181,7 +185,7 @@ async function handler(req: PayloadRequest): Promise<Response> {
         currency: 'NGN',
         status: 'pending',
         reference,
-        metadata: { ...snapshot, paymentMethod, ...orderMetadata, ...(body.type === 'subscription' ? { billing } : {}), ...(renewsSubscriptionId ? { renewsSubscriptionId } : {}) },
+        metadata: { ...snapshot, paymentMethod, ...orderMetadata, ...(adContext ? { adContext } : {}), ...(body.type === 'subscription' ? { billing } : {}), ...(renewsSubscriptionId ? { renewsSubscriptionId } : {}) },
       },
       overrideAccess: true,
     })
