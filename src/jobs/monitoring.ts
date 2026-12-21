@@ -22,6 +22,22 @@ export async function sendOwnerAlert(key: string, subject: string, lines: string
   await sendEmail(to, { subject: `[SkillsAir alert] ${subject}`, text, html: `<p>${lines.map((line) => line.replace(/&/g, '&amp;').replace(/</g, '&lt;')).join('<br>')}</p>` })
 }
 
+/**
+ * A report from the support agent (Imisi's weekly report, its daily self-test failures) to the
+ * owner's alert address. At most once per key per day, so a looping caller can't flood the inbox.
+ */
+export async function sendOwnerReport(key: string, subject: string, text: string): Promise<boolean> {
+  const to = alertRecipient()
+  if (!to) {
+    logger.warn({ key, subject }, 'owner_report_no_recipient')
+    return false
+  }
+  if (!(await claimIdempotencyKey(`owner-report:${key}:${new Date().toISOString().slice(0, 10)}`, 86_400))) return false
+  const escape = (line: string) => line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  await sendEmail(to, { subject: `[Imisi] ${subject}`, text, html: `<div style="font-family:Arial,sans-serif;font-size:14px;line-height:1.5">${text.split('\n').map(escape).join('<br>')}</div>` })
+  return true
+}
+
 /** Hourly: alerts the owner when Drive "download quota exceeded" errors pass 1% of video plays. */
 export async function checkDriveHealth(): Promise<void> {
   const health = await driveHealthForHour()

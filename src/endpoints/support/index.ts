@@ -12,6 +12,7 @@ import { verifyTransaction } from '../../lib/paystack.js'
 import { confirmPayment } from '../../lib/payment-confirm.js'
 import { certificatePrice } from '../../lib/pricing.js'
 import { startChatEnrolment } from '../../lib/chat-enrol.js'
+import { sendOwnerReport } from '../../jobs/monitoring.js'
 import {
   buildLearnerSummary,
   chatIdentifier,
@@ -341,6 +342,21 @@ async function enrolHandler(req: PayloadRequest): Promise<Response> {
   }
 }
 
+const teamReportSchema = z.object({
+  key: z.string().trim().regex(/^[a-z0-9-]{3,60}$/),
+  subject: z.string().trim().min(3).max(150),
+  text: z.string().trim().min(1).max(20_000),
+})
+
+/** The support agent's reports to the owner (weekly report, self-test failures): one email per key per day. */
+async function teamReportHandler(req: PayloadRequest): Promise<Response> {
+  requireSupportAgent(req)
+  await agentBudget('team-report', 10, 60 * 60)
+  const { key, subject, text } = parseBody(teamReportSchema, await readJsonBody(req))
+  const sent = await sendOwnerReport(key, subject, text)
+  return sendSuccess({ sent })
+}
+
 export const supportEndpoints: Endpoint[] = [
   { path: '/support/learner', method: 'get', handler: asyncHandler(learnerHandler) },
   { path: '/support/login-link', method: 'post', handler: asyncHandler(loginLinkHandler) },
@@ -352,4 +368,5 @@ export const supportEndpoints: Endpoint[] = [
   { path: '/support/payment', method: 'get', handler: asyncHandler(paymentHandler) },
   { path: '/support/payment/confirm', method: 'post', handler: asyncHandler(paymentConfirmHandler) },
   { path: '/support/enrol', method: 'post', handler: asyncHandler(enrolHandler) },
+  { path: '/support/team-report', method: 'post', handler: asyncHandler(teamReportHandler) },
 ]
