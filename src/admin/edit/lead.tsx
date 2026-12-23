@@ -12,6 +12,7 @@ import { isAdmin } from '../data/auth'
 import { relId } from '../data/batch'
 import { formatAbsolute, formatDay, formatRelative, formatWhen } from '../format'
 import { STAGE_LABELS, renderFollowUp, resumeLink, scholarshipDeadline, stageForStatus, templateFor, whatsappChatLink } from '../../lib/whatsapp-followup'
+import { ageOn } from '../../lib/date-of-birth'
 
 type Props = UIFieldServerProps
 type Lead = Record<string, unknown> & { id?: number }
@@ -136,6 +137,7 @@ export async function LeadSummary(props: Props) {
   const lead = (props.data ?? {}) as Lead
   const utm = (lead.utm ?? {}) as Record<string, string | undefined>
   const facts: Array<[string, React.ReactNode]> = [
+    ['Date of birth', lead.dateOfBirth ? `${String(lead.dateOfBirth)} (age ${ageOn(String(lead.dateOfBirth)) ?? '?'})` : '–'],
     ['Current situation', String(lead.currentStatus ?? '–').replace(/_/g, ' ')],
     ['Device', String(lead.device ?? '–').replace(/_/g, ' ')],
     ['Weekly hours', String(lead.weeklyHours ?? '–').replace(/_/g, '–').replace('under–5', 'Under 5').replace('8–plus', '8+')],

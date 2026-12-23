@@ -29,6 +29,7 @@ import * as migration_20261210_120000_whatsapp_messages from './20261210_120000_
 import * as migration_20261217_090000_pulse from './20261217_090000_pulse.js';
 import * as migration_20261221_090000_pulse_funnel from './20261221_090000_pulse_funnel.js';
 import * as migration_20261223_090000_pulse_device_status from './20261223_090000_pulse_device_status.js';
+import * as migration_20261223_150000_lead_date_of_birth from './20261223_150000_lead_date_of_birth.js';
 
 export const migrations = [
   {
@@ -185,5 +186,10 @@ export const migrations = [
     up: migration_20261223_090000_pulse_device_status.up,
     down: migration_20261223_090000_pulse_device_status.down,
     name: '20261223_090000_pulse_device_status'
+  },
+  {
+    up: migration_20261223_150000_lead_date_of_birth.up,
+    down: migration_20261223_150000_lead_date_of_birth.down,
+    name: '20261223_150000_lead_date_of_birth'
   },
 ];

@@ -33,6 +33,7 @@ export interface LeadDoc {
   school?: number | { id: number; name?: string; slug?: string } | null
   course?: number | { id: number; title?: string; slug?: string } | null
   currentStatus?: string | null
+  dateOfBirth?: string | null
   device?: 'laptop' | 'phone_only' | 'both' | null
   weeklyHours?: 'under_5' | '5_8' | '8_plus' | null
   source: LeadSource

@@ -7,6 +7,7 @@ import { resumeLeadEndpoint } from '../endpoints/leads/resume.js'
 import { leadDoneEndpoint, leadUnsubscribeEndpoint, leadWhatsAppReplyEndpoint } from '../endpoints/leads/admin-actions.js'
 import { STUDIO_GROUP } from '../admin/studio-config.js'
 import { pulseApplicant } from '../hooks/pulse-people.js'
+import { isDateOfBirth } from '../lib/date-of-birth.js'
 
 const isAdmin = ({ req }: { req: { user?: unknown } }) =>
   (req.user as { role?: string } | null | undefined)?.role === 'admin'
@@ -108,6 +109,14 @@ export const Leads: CollectionConfig = {
             fields: [
               { name: 'school', type: 'relationship', relationTo: 'categories' },
               { name: 'course', type: 'relationship', relationTo: 'courses', label: 'Programme', admin: { components: { Cell: '/src/admin/cells/cells#ProgrammeSchoolCell' } } },
+              {
+                name: 'dateOfBirth',
+                type: 'text',
+                label: 'Date of birth',
+                // A calendar date, not a moment in time, so it is kept as YYYY-MM-DD text (no timezone shifts).
+                validate: (value: unknown) => (value == null || value === '' || isDateOfBirth(String(value)) ? true : 'Use a real date as YYYY-MM-DD.'),
+                admin: { description: 'From the Apply form (YYYY-MM-DD). Never used to decide who qualifies.' },
+              },
               {
                 name: 'currentStatus',
                 type: 'select',

@@ -6,6 +6,7 @@ import { signLeadToken } from '../../lib/jwt.js'
 import { findLeadByEmail, findLeadByPhone, hashPhone, LEAD_SOURCES, normalizePhone, relationId, type LeadDoc } from '../../lib/leads.js'
 import { queueOfferMessages } from '../../lib/lead-messaging.js'
 import { sanitizeText } from '../../utils/sanitize.js'
+import { isDateOfBirth } from '../../lib/date-of-birth.js'
 import { AppError } from '../../types/index.js'
 import { attributeLead } from '../../lib/ambassadors/attribution.js'
 import { logger } from '../../lib/logger.js'
@@ -20,6 +21,8 @@ const leadSchema = z.object({
   phone: z.string().trim().min(7).max(25),
   school: optionalText(150),
   programme: optionalText(200),
+  // Apply form only, YYYY-MM-DD. Collected for reporting and support; it never affects who qualifies.
+  dateOfBirth: z.string().trim().refine((value) => isDateOfBirth(value), 'Invalid date of birth').optional(),
   source: z.enum(LEAD_SOURCES).optional(),
   utm: z
     .object({
@@ -117,6 +120,7 @@ async function handler(req: PayloadRequest): Promise<Response> {
       ...(course ? { course: course.id } : {}),
       ...(schoolId ? { school: schoolId } : {}),
       ...(body.message ? { message: sanitizeText(body.message) } : {}),
+      ...(body.dateOfBirth ? { dateOfBirth: body.dateOfBirth } : {}),
     }
     // Never downgrade consent here; opting out happens explicitly (STOP or unsubscribe).
     if (consentGiven) {
@@ -143,6 +147,7 @@ async function handler(req: PayloadRequest): Promise<Response> {
         ...(body.referrer ? { referrer: sanitizeText(body.referrer) } : {}),
         ...(body.landingPath ? { landingPath: sanitizeText(body.landingPath) } : {}),
         ...(body.message ? { message: sanitizeText(body.message) } : {}),
+        ...(body.dateOfBirth ? { dateOfBirth: body.dateOfBirth } : {}),
         ...(schoolNote ? { notes: schoolNote } : {}),
         marketingConsent: consentGiven,
         ...(consentGiven
