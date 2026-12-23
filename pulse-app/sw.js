@@ -1,5 +1,5 @@
 // SkillsAir Pulse service worker: offline shell and enrolment notifications.
-const CACHE = 'pulse-v4'
+const CACHE = 'pulse-v5'
 const SHELL = ['./', 'index.html', 'app.css', 'app.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/badge-96.png', 'fonts/space-grotesk-latin-400-normal.woff2', 'fonts/space-grotesk-latin-500-normal.woff2', 'fonts/space-grotesk-latin-700-normal.woff2']
 
 self.addEventListener('install', (event) => {
@@ -37,11 +37,15 @@ self.addEventListener('push', (event) => {
   try { data = event.data ? event.data.json() : {} } catch { data = { title: 'SkillsAir Pulse', body: event.data?.text() } }
   event.waitUntil(
     self.registration.showNotification(data.title || 'SkillsAir Pulse', {
-      body: data.body || 'Something new happened on SkillsAir.',
+      body: data.body || 'A new payment on SkillsAir.',
       icon: 'icons/icon-192.png',
       badge: 'icons/badge-96.png',
+      // One notification per payment (a shared tag would replace the previous one on Android).
+      tag: data.tag || `pulse-${Date.now()}`,
+      renotify: true,
+      timestamp: Date.now(),
       data: { url: data.url || '/pulse/' },
-      vibrate: [60, 40, 60],
+      vibrate: [80, 40, 80],
     }),
   )
 })
@@ -54,5 +58,18 @@ self.addEventListener('notificationclick', (event) => {
       const open = windows.find((w) => new URL(w.url).pathname.startsWith('/pulse/'))
       return open ? open.focus() : self.clients.openWindow(target)
     }),
+  )
+})
+
+// Android can replace a push registration. Register again with the same keys and tell any open
+// Pulse window, which updates the server; otherwise Pulse fixes it the next time it opens.
+self.addEventListener('pushsubscriptionchange', (event) => {
+  const key = event.oldSubscription?.options?.applicationServerKey
+  if (!key) return
+  event.waitUntil(
+    self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key })
+      .then(() => self.clients.matchAll({ type: 'window', includeUncontrolled: true }))
+      .then((windows) => windows.forEach((w) => w.postMessage({ type: 'pulse-resubscribed' })))
+      .catch(() => {}),
   )
 })
