@@ -28,6 +28,7 @@ import * as migration_20261209_120000_admin_set_fee from './20261209_120000_admi
 import * as migration_20261210_120000_whatsapp_messages from './20261210_120000_whatsapp_messages.js';
 import * as migration_20261217_090000_pulse from './20261217_090000_pulse.js';
 import * as migration_20261221_090000_pulse_funnel from './20261221_090000_pulse_funnel.js';
+import * as migration_20261223_090000_pulse_device_status from './20261223_090000_pulse_device_status.js';
 
 export const migrations = [
   {
@@ -179,5 +180,10 @@ export const migrations = [
     up: migration_20261221_090000_pulse_funnel.up,
     down: migration_20261221_090000_pulse_funnel.down,
     name: '20261221_090000_pulse_funnel'
+  },
+  {
+    up: migration_20261223_090000_pulse_device_status.up,
+    down: migration_20261223_090000_pulse_device_status.down,
+    name: '20261223_090000_pulse_device_status'
   },
 ];

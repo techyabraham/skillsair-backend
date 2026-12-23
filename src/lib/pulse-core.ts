@@ -10,6 +10,15 @@ import { createHash } from 'node:crypto'
 export type PulseKind = 'enrolment' | 'renewal' | 'applicant' | 'account'
 export const PULSE_KINDS: readonly PulseKind[] = ['enrolment', 'renewal', 'applicant', 'account']
 
+/** Events that send a phone notification and an in-app pop-up: paid enrolments and renewals. */
+export const ALERT_KINDS: readonly PulseKind[] = ['enrolment', 'renewal']
+
+/** Pulse's migrations, in order: the alert check reports any that haven't run. */
+export const PULSE_MIGRATIONS = ['20261217_090000_pulse', '20261221_090000_pulse_funnel', '20261223_090000_pulse_device_status'] as const
+
+/** Push-service answers that mean this phone's registration no longer works (gone, or made with other keys). */
+export const STALE_PUSH_STATUSES: readonly number[] = [401, 403, 404, 410]
+
 /** Where an applicant came from (leads.source), plus people who made an account without applying. */
 export const SOURCES = ['apply', 'quiz', 'curriculum_request', 'contact', 'employer', 'other', 'direct'] as const
 export type PulseSource = (typeof SOURCES)[number]

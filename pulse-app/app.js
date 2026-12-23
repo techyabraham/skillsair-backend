@@ -203,23 +203,34 @@ function renderFeed(items) {
 
 /* ---------------------------------------------------------------- live updates */
 
-function setStatus(kind) {
+function setStatus(kind, message) {
   const el = $('#status')
   el.classList.toggle('live', kind === 'live')
   el.classList.toggle('stale', kind === 'stale')
   $('#status-text').textContent = kind === 'live' ? 'Live' : kind === 'stale' ? 'Offline, retrying' : 'Connecting'
+  // A server message (for example a database update that hasn't run) is worth showing in full.
+  const notice = $('#server-notice')
+  const show = kind === 'stale' && message && !/fetch|network|Request failed \(5/i.test(message)
+  notice.hidden = !show
+  if (show) notice.textContent = message
 }
 
-function celebrate(newEnrolments) {
-  const metric = $('.metric[data-kind="enrolment"]')
-  metric.classList.remove('hit')
-  void metric.offsetWidth // restart the animation
-  metric.classList.add('hit')
+const ALERT_KINDS = ['enrolment', 'renewal']
+
+function celebrate(fresh) {
+  for (const kind of new Set(fresh.map((r) => r.kind))) {
+    const metric = $(`.metric[data-kind="${kind}"]`)
+    if (!metric) continue
+    metric.classList.remove('hit')
+    void metric.offsetWidth // restart the animation
+    metric.classList.add('hit')
+  }
   if (navigator.vibrate) navigator.vibrate([60, 40, 60])
-  const latest = newEnrolments[0]
+  const latest = fresh[0]
   const [title, detail] = describe(latest)
-  const more = newEnrolments.length > 1 ? ` and ${plural(newEnrolments.length - 1, 'other', 'others')}` : ''
-  toast(`<strong>🎉 ${title}${more}</strong>${detail}`)
+  const icon = latest.kind === 'renewal' ? '🔁' : '🎉'
+  const more = fresh.length > 1 ? ` and ${plural(fresh.length - 1, 'other', 'others')}` : ''
+  toast(`<strong>${icon} ${title}${more}</strong>${detail}`)
 }
 
 let toastTimer
@@ -236,10 +247,10 @@ async function poll() {
   if (!readAuth()) return
   try {
     const summary = await api('/pulse/summary')
-    const enrolments = summary.recent.filter((r) => r.kind === 'enrolment')
-    const newest = enrolments[0]?.id ?? 0
+    const alerts = summary.recent.filter((r) => ALERT_KINDS.includes(r.kind))
+    const newest = alerts.reduce((m, r) => Math.max(m, r.id), 0)
     if (state.lastEnrolmentId !== null) {
-      const fresh = enrolments.filter((r) => r.id > state.lastEnrolmentId)
+      const fresh = alerts.filter((r) => r.id > state.lastEnrolmentId)
       if (fresh.length) celebrate(fresh)
     }
     state.lastEnrolmentId = Math.max(state.lastEnrolmentId ?? 0, newest)
@@ -247,16 +258,17 @@ async function poll() {
     state.lastFetch = Date.now()
     setStatus('live')
     render()
-    syncAlertsUi(summary.push?.publicKey)
+    await syncAlertsUi(summary.push?.publicKey)
+    if (!state.alertsHealed) { state.alertsHealed = true; void healAlerts() }
   } catch (err) {
     if (err.message === 'signed out') return
-    setStatus('stale')
+    setStatus('stale', err.message)
   }
   if (document.visibilityState === 'visible') state.timer = setTimeout(poll, POLL_MS)
 }
 
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && readAuth()) poll()
+  if (document.visibilityState === 'visible' && readAuth()) { state.alertsHealed = false; poll() }
   else clearTimeout(state.timer)
 })
 window.addEventListener('online', () => readAuth() && poll())
@@ -274,37 +286,99 @@ function base64ToBytes(base64) {
   return Uint8Array.from(atob(padded), (c) => c.charCodeAt(0))
 }
 
+const bytesToBase64Url = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+const supported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window
+
+async function currentSubscription() {
+  return registration ? registration.pushManager.getSubscription() : null
+}
+
+/** Tells the server about this phone (safe to repeat: it updates the same row). */
+async function registerWithServer(sub) {
+  const json = sub.toJSON()
+  await api('/pulse/push/subscribe', { method: 'POST', body: JSON.stringify({ endpoint: json.endpoint, keys: json.keys, label: navigator.userAgent.slice(0, 100) }) })
+}
+
+/** A registration this phone can actually receive on: made with the server's current keys. */
+async function freshSubscription() {
+  let sub = await currentSubscription()
+  const key = sub?.options?.applicationServerKey
+  if (sub && key && bytesToBase64Url(key) !== publicKey.replace(/=+$/, '')) {
+    await sub.unsubscribe().catch(() => {}) // made with old keys: pushes to it fail
+    sub = null
+  }
+  return sub || registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: base64ToBytes(publicKey) })
+}
+
+/**
+ * Runs each time Pulse opens. If notifications are allowed, make sure this phone is registered
+ * with the server's current keys and that the server has it, re-registering when Android dropped
+ * it, the keys changed or the server removed it after a failed push.
+ */
+async function healAlerts() {
+  if (!supported() || !registration || !publicKey || Notification.permission !== 'granted') return checkAlerts()
+  try {
+    const sub = await freshSubscription()
+    await registerWithServer(sub)
+  } catch (err) {
+    if (err.message === 'signed out') return
+  }
+  await syncAlertsUi()
+  await checkAlerts()
+}
+
 async function syncAlertsUi(key) {
   publicKey = key || publicKey
   const on = $('#alerts-on'), off = $('#alerts-off'), test = $('#alerts-test'), text = $('#alerts-text')
-  const supported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window
+  const hideAll = () => { on.hidden = true; off.hidden = true; test.hidden = true }
   if (isIos && !isStandalone) {
     text.textContent = 'On iPhone, alerts work once Pulse is on your Home Screen. Tap Install Pulse to see how.'
-    on.hidden = true; off.hidden = true; test.hidden = true
-    return
+    return hideAll()
   }
-  if (!supported) {
-    text.textContent = 'This browser can’t receive alerts. Use Chrome on Android, or Safari on iPhone with Pulse added to the Home Screen.'
-    on.hidden = true; off.hidden = true; test.hidden = true
-    return
+  if (!supported()) {
+    text.textContent = 'This browser can’t receive alerts. Use Chrome on Android.'
+    return hideAll()
   }
   if (!publicKey) {
     text.textContent = 'Alerts aren’t set up on the server yet. Numbers still update live while Pulse is open.'
-    on.hidden = true; off.hidden = true; test.hidden = true
-    return
+    return hideAll()
   }
   if (Notification.permission === 'denied') {
-    text.textContent = 'Notifications are blocked for Pulse. Allow them in this browser’s site settings, then come back.'
-    on.hidden = true; off.hidden = true; test.hidden = true
-    return
+    text.textContent = 'Notifications are blocked for Pulse. On Android: long-press the Pulse icon → App info → Notifications → allow. Then come back.'
+    return hideAll()
   }
-  const existing = registration && (await registration.pushManager.getSubscription())
+  const existing = Notification.permission === 'granted' && (await currentSubscription())
   on.hidden = Boolean(existing)
   off.hidden = !existing
   test.hidden = !existing
   text.textContent = existing
-    ? 'Alerts are on. This phone gets a notification for every new enrolment, even when Pulse is closed.'
-    : 'Get a notification on this phone for every new enrolment, even when Pulse is closed.'
+    ? 'Alerts are on. This phone gets a notification for every paid enrolment and renewal, even when Pulse is closed.'
+    : 'Get a notification on this phone for every paid enrolment and renewal, even when Pulse is closed.'
+}
+
+/** The alert check: each thing that has to be right for a notification to reach this phone. */
+async function checkAlerts() {
+  const list = $('#alert-check')
+  if (!readAuth()) return
+  let health
+  try {
+    const sub = await currentSubscription().catch(() => null)
+    health = await api('/pulse/health', { method: 'POST', body: JSON.stringify(sub ? { endpoint: sub.endpoint } : {}) })
+  } catch (err) {
+    if (err.message !== 'signed out') list.innerHTML = `<li class="bad">Couldn’t run the alert check: ${escapeHtml(err.message)}</li>`
+    return
+  }
+  const permission = supported() ? Notification.permission : 'unsupported'
+  const items = [
+    [health.keys, 'Server alert keys are set', 'Server alert keys are missing. In Coolify, set PULSE_VAPID_PUBLIC_KEY, PULSE_VAPID_PRIVATE_KEY and PULSE_VAPID_SUBJECT on the API service, then redeploy.'],
+    [health.database.ready, 'Database is up to date', `Database update hasn’t run (${health.database.missing.join(', ')}). In Coolify, redeploy the migration runner, then run npm run migrate in its Terminal.`],
+    [permission === 'granted', 'Notifications are allowed on this phone', permission === 'denied' ? 'Notifications are blocked. Long-press the Pulse icon → App info → Notifications → allow.' : 'Notifications aren’t turned on yet. Tap Turn on alerts.'],
+    [Boolean(health.thisDevice?.registered), 'This phone is registered for alerts', 'This phone isn’t registered. Tap Turn on alerts (or Turn off, then on again).'],
+  ]
+  if (health.thisDevice?.lastError) items.push([false, '', `Last alert to this phone failed (${ago(health.thisDevice.lastErrorAt)}): ${health.thisDevice.lastError}`])
+  list.innerHTML = items.map(([ok, good, bad]) => `<li class="${ok ? 'ok' : 'bad'}">${escapeHtml(ok ? good : bad)}</li>`).join('')
+  const sent = health.thisDevice?.lastSentAt
+  $('#alert-last').textContent = sent ? `Last alert delivered to this phone: ${ago(sent)}.` : ''
 }
 
 async function alertsOn() {
@@ -312,37 +386,48 @@ async function alertsOn() {
   button.disabled = true
   try {
     const permission = await Notification.requestPermission()
-    if (permission !== 'granted') { await syncAlertsUi(); return }
-    const sub = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: base64ToBytes(publicKey) })
-    const json = sub.toJSON()
-    await api('/pulse/push/subscribe', { method: 'POST', body: JSON.stringify({ endpoint: json.endpoint, keys: json.keys, label: navigator.userAgent.slice(0, 100) }) })
-    toast('<strong>Alerts turned on</strong>You’ll get a notification for every new enrolment.')
+    if (permission !== 'granted') { await syncAlertsUi(); await checkAlerts(); return }
+    await registerWithServer(await freshSubscription())
+    toast('<strong>Alerts turned on</strong>You’ll get a notification for every paid enrolment and renewal.')
   } catch (err) {
     if (err.message !== 'signed out') toast(`<strong>Alerts didn’t turn on</strong>${escapeHtml(err.message)}`)
   } finally {
     button.disabled = false
     await syncAlertsUi()
+    await checkAlerts()
   }
 }
 
 async function alertsOff() {
-  const sub = registration && (await registration.pushManager.getSubscription())
+  const sub = await currentSubscription()
   if (sub) {
     await api('/pulse/push/unsubscribe', { method: 'POST', body: JSON.stringify({ endpoint: sub.endpoint }) }).catch(() => {})
     await sub.unsubscribe()
   }
-  toast('<strong>Alerts turned off</strong>This phone won’t get enrolment notifications.')
+  toast('<strong>Alerts turned off</strong>This phone won’t get notifications.')
   await syncAlertsUi()
+  await checkAlerts()
 }
 
 async function alertsTest() {
   try {
+    await healAlerts() // make sure the server has this phone first
     const result = await api('/pulse/push/test', { method: 'POST', body: '{}' })
-    toast(result.sent ? '<strong>Test alert sent</strong>It should arrive in a few seconds.' : '<strong>No test alert sent</strong>Turn alerts off and on again on this phone.')
+    if (result.sent) toast('<strong>Test alert sent</strong>It should arrive in a few seconds. If it doesn’t, check Android’s notification settings for Pulse.')
+    else if (result.removed) toast('<strong>Fixing this phone’s registration</strong>Its old registration stopped working. Tap Send a test alert again.')
+    else toast(`<strong>Test alert didn’t send</strong>${escapeHtml(result.errors?.[0]?.message || 'This phone isn’t registered. Turn alerts off and on again.')}`)
+    if (result.removed) await healAlerts()
   } catch (err) {
     if (err.message !== 'signed out') toast(`<strong>Test alert failed</strong>${escapeHtml(err.message)}`)
+  } finally {
+    await checkAlerts()
   }
 }
+
+// The service worker re-registers itself if Android rotates the registration; tell the server.
+navigator.serviceWorker?.addEventListener('message', (event) => {
+  if (event.data?.type === 'pulse-resubscribed' && readAuth()) void healAlerts()
+})
 
 /* ---------------------------------------------------------------- install */
 
@@ -410,6 +495,7 @@ function showApp() {
   $('#app').hidden = false
   setStatus('connecting')
   state.lastEnrolmentId = null
+  state.alertsHealed = false
   poll()
 }
 

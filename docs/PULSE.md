@@ -8,10 +8,10 @@ notification for every new enrolment.
 
 | Number | What counts |
 |---|---|
-| **Enrolments** | A successful subscription or programme payment that starts access (new learners and returning learners who pay again). Not month-by-month renewals, not certificate fees. Push alert for each one. |
+| **Enrolments** | A successful subscription or programme payment that starts access (new learners and returning learners who pay again). Not month-by-month renewals, not certificate fees. **Alert** for each one. |
 | **Gave their details** | A new applicant: someone who typed in their name, email and phone on any form (offer page, career quiz, curriculum request, contact form, employer enquiry). One per applicant, at the moment they submitted. |
 | **Created an account** | A learner created their SkillsAir account. Staff accounts are not counted. |
-| **Renewals** | A paid monthly renewal: card renewals charged by Paystack and transfer renewals paid month by month. |
+| **Renewals** | A paid monthly renewal: card renewals charged by Paystack and transfer renewals paid month by month. **Alert** for each one. |
 
 Revenue (enrolments + renewals) is shown for today and the month.
 
@@ -85,3 +85,21 @@ Without the VAPID keys the numbers still update live; only alerts are off.
 | POST | `/api/pulse/push/test` | Sample enrolment alert to the caller's devices |
 
 All need `Authorization: Bearer <admin token>`.
+
+## Alerts (23 Dec 2026)
+
+Only **paid enrolments and renewals** alert: a phone notification (even with Pulse closed) and a
+pop-up while Pulse is open. Applicants and new accounts never alert. Each payment alerts once.
+
+Pulse keeps the phone's alerts working by itself:
+- Each time Pulse opens with notifications allowed, it checks the phone's push registration was
+  made with the server's current keys (replacing it if the keys changed), and re-registers it with
+  the server (Android can drop or replace a registration; the service worker also handles
+  `pushsubscriptionchange`).
+- A phone the push service rejects (401/403/404/410: gone, or made with other keys) is removed
+  and re-registers the next time Pulse opens. Other errors are kept per phone (`last_error`).
+- Until the funnel migration runs, events are still recorded and alert (without the `source`).
+
+**Alert check** (bottom of the app, `POST /api/pulse/health`): server keys set, database up to
+date (lists any Pulse migration that hasn't run), notifications allowed on this phone, this phone
+registered, the last alert delivered and the last error. Each failing line says how to fix it.

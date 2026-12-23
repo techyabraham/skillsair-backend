@@ -14,7 +14,7 @@ vi.mock('web-push', () => ({
   },
 }))
 
-const { clearFunnelCache, getPulseSummary, recordPulse, recordPulseForLifecycle, saveDevice } = await import('./pulse.js')
+const { clearFunnelCache, getPulseHealth, getPulseSummary, recordPulse, recordPulseForLifecycle, saveDevice, sendPulsePush } = await import('./pulse.js')
 const funnelMigration = await import('../payload-migrations/20261221_090000_pulse_funnel.js')
 const migration = await import('../payload-migrations/20261217_090000_pulse.js')
 
@@ -116,12 +116,70 @@ describeWithDb('Pulse (owner numbers)', () => {
     expect(JSON.parse(push.calls[0]!.body)).toMatchObject({ title: '🎉 New enrolment · ₦3,148', body: 'Tobi just enrolled in Data Analysis.' })
   })
 
-  it('records card renewals by Paystack reference, once, and does not push them', async () => {
+  it('records card renewals by Paystack reference, once, and sends a renewal alert', async () => {
+    const admin = await createTestUser(payload, { role: 'admin' })
+    await saveDevice(payload, admin.id, { endpoint: 'https://push.example/renew', keys: { p256dh: 'k', auth: 'a' } })
     await recordPulseForLifecycle(payload, { type: 'renewal_success', subscriptionId: 999, recovered: false, reference: 'T123', amount: 3148 })
-    await recordPulseForLifecycle(payload, { type: 'renewal_success', subscriptionId: 999, recovered: false, reference: 'T123', amount: 3148 })
+    await recordPulseForLifecycle(payload, { type: 'renewal_success', subscriptionId: 999, recovered: false, reference: 'T123', amount: 3148 }) // retried webhook
+    await waitFor(async () => push.calls.length === 1)
+    await new Promise((r) => setTimeout(r, 100))
     const renewals = (await rows(payload)).filter((r) => r.kind === 'renewal')
     expect(renewals).toEqual([expect.objectContaining({ key: 'renewal:T123' })])
+    expect(push.calls).toHaveLength(1)
+    expect(JSON.parse(push.calls[0]!.body)).toMatchObject({ title: '🔁 Renewal · ₦3,148', kind: 'renewal', tag: 'renewal:T123' })
+  })
+
+  it('never alerts for applicants or new accounts', async () => {
+    const admin = await createTestUser(payload, { role: 'admin' })
+    await saveDevice(payload, admin.id, { endpoint: 'https://push.example/quiet', keys: { p256dh: 'k', auth: 'a' } })
+    await recordPulse(payload, { key: 'applicant:1', kind: 'applicant' })
+    await recordPulse(payload, { key: 'account:1', kind: 'account' })
+    await new Promise((r) => setTimeout(r, 100))
     expect(push.calls).toHaveLength(0)
+  })
+
+  it('removes a phone registered with other keys (403) so it re-registers, and notes other errors', async () => {
+    const admin = await createTestUser(payload, { role: 'admin' })
+    await saveDevice(payload, admin.id, { endpoint: 'https://push.example/old-keys', keys: { p256dh: 'k', auth: 'a' } })
+    push.failWith = 403
+    const stale = await sendPulsePush(payload, { kind: 'enrolment' })
+    expect(stale).toMatchObject({ sent: 0, failed: 1, removed: 1 })
+    expect(await execute(payload, sql`SELECT id FROM pulse_devices`)).toHaveLength(0)
+
+    await saveDevice(payload, admin.id, { endpoint: 'https://push.example/flaky', keys: { p256dh: 'k', auth: 'a' } })
+    push.failWith = 500
+    await sendPulsePush(payload, { kind: 'enrolment' })
+    const health = await getPulseHealth(payload, admin.id, 'https://push.example/flaky')
+    expect(health.thisDevice).toMatchObject({ registered: true, lastSentAt: null })
+    expect(health.thisDevice?.lastError).toMatch(/^500/)
+    push.failWith = undefined
+    await sendPulsePush(payload, { kind: 'enrolment' })
+    const after = await getPulseHealth(payload, admin.id, 'https://push.example/flaky')
+    expect(after.thisDevice).toMatchObject({ registered: true, lastError: null })
+    expect(after.thisDevice?.lastSentAt).not.toBeNull()
+  })
+
+  it('reports keys, database and this phone in the alert check', async () => {
+    const admin = await createTestUser(payload, { role: 'admin' })
+    const health = await getPulseHealth(payload, admin.id, 'https://push.example/none')
+    expect(health).toMatchObject({ keys: true, database: { ready: true, missing: [] }, thisDevice: { registered: false }, yourDevices: 0 })
+    delete process.env.PULSE_VAPID_PRIVATE_KEY
+    expect((await getPulseHealth(payload, admin.id)).keys).toBe(false)
+  })
+
+  it('still records and alerts before the funnel migration has run (no source column)', async () => {
+    const admin = await createTestUser(payload, { role: 'admin' })
+    await saveDevice(payload, admin.id, { endpoint: 'https://push.example/early', keys: { p256dh: 'k', auth: 'a' } })
+    await execute(payload, sql`ALTER TABLE pulse_events DROP COLUMN source`)
+    try {
+      expect(await recordPulse(payload, { key: 'enrol:EARLY', kind: 'enrolment', amount: 3148, source: 'apply' })).toBe(true)
+      await waitFor(async () => push.calls.length === 1)
+      clearFunnelCache()
+      const s = await getPulseSummary(payload)
+      expect(s.recent[0]).toMatchObject({ kind: 'enrolment', source: null })
+    } finally {
+      await execute(payload, sql`ALTER TABLE pulse_events ADD COLUMN IF NOT EXISTS source varchar`)
+    }
   })
 
   it('backfills enrolments, transfer renewals and registrations from existing data', async () => {

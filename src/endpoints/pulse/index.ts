@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { asyncHandler, parseBody, readJsonBody, sendSuccess } from '../../middleware/validate.js'
 import { requireAuth } from '../../middleware/authenticate.js'
 import { AppError, type AuthUser } from '../../types/index.js'
-import { getPulseSummary, removeDevice, saveDevice, sendPulsePush, vapidPublicKey } from '../../lib/pulse.js'
+import { getPulseHealth, getPulseSummary, pgCode, removeDevice, saveDevice, sendPulsePush, vapidPublicKey } from '../../lib/pulse.js'
 
 /**
  * Pulse, the owner's live numbers app (/pulse). Admin accounts only; signed in with the normal
@@ -24,7 +24,14 @@ function noStore(response: Response): Response {
 /** GET /api/pulse/summary: the three numbers (today, month, all time, 14 days) and the latest events. */
 async function summaryHandler(req: PayloadRequest): Promise<Response> {
   await requireOwner(req)
-  return noStore(sendSuccess({ ...(await getPulseSummary(req.payload)), push: { publicKey: vapidPublicKey() } }))
+  try {
+    return noStore(sendSuccess({ ...(await getPulseSummary(req.payload)), push: { publicKey: vapidPublicKey() } }))
+  } catch (err) {
+    if (pgCode(err) === '42P01' || pgCode(err) === '42703') {
+      throw new AppError('FEATURE_DISABLED', 'Pulse’s database update hasn’t run yet. In Coolify, redeploy the migration runner, then run npm run migrate in its Terminal.')
+    }
+    throw err
+  }
 }
 
 const subscribeSchema = z.object({
@@ -53,12 +60,20 @@ async function unsubscribeHandler(req: PayloadRequest): Promise<Response> {
 /** POST /api/pulse/push/test: a sample enrolment notification to the caller's own devices. */
 async function testHandler(req: PayloadRequest): Promise<Response> {
   const user = await requireOwner(req)
-  const result = await sendPulsePush(req.payload, { kind: 'enrolment', amount: 3148, courseTitle: 'Data Analysis', firstName: 'Test' }, user.id)
+  const result = await sendPulsePush(req.payload, { key: `test-${Date.now()}`, kind: 'enrolment', amount: 3148, courseTitle: 'Data Analysis', firstName: 'Test' }, user.id)
   if (!result.configured) throw new AppError('FEATURE_DISABLED', 'Push is not set up on the server yet (PULSE_VAPID_* keys)')
   return noStore(sendSuccess(result))
 }
 
+/** POST /api/pulse/health { endpoint? }: why alerts would or wouldn't reach this phone. */
+async function healthHandler(req: PayloadRequest): Promise<Response> {
+  const user = await requireOwner(req)
+  const body = parseBody(z.object({ endpoint: z.string().url().max(2000).optional() }), await readJsonBody(req).catch(() => ({})))
+  return noStore(sendSuccess(await getPulseHealth(req.payload, user.id, body.endpoint ?? null)))
+}
+
 export const pulseEndpoints: Endpoint[] = [
+  { path: '/pulse/health', method: 'post', handler: asyncHandler(healthHandler) },
   { path: '/pulse/summary', method: 'get', handler: asyncHandler(summaryHandler) },
   { path: '/pulse/push/subscribe', method: 'post', handler: asyncHandler(subscribeHandler) },
   { path: '/pulse/push/unsubscribe', method: 'post', handler: asyncHandler(unsubscribeHandler) },
