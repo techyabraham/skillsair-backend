@@ -23,6 +23,8 @@ const leadSchema = z.object({
   programme: optionalText(200),
   // Apply form only, YYYY-MM-DD. Collected for reporting and support; it never affects who qualifies.
   dateOfBirth: z.string().trim().refine((value) => isDateOfBirth(value), 'Invalid date of birth').optional(),
+  // Apply form only. Same rule: never affects who qualifies.
+  gender: z.enum(['male', 'female']).optional(),
   source: z.enum(LEAD_SOURCES).optional(),
   utm: z
     .object({
@@ -121,6 +123,7 @@ async function handler(req: PayloadRequest): Promise<Response> {
       ...(schoolId ? { school: schoolId } : {}),
       ...(body.message ? { message: sanitizeText(body.message) } : {}),
       ...(body.dateOfBirth ? { dateOfBirth: body.dateOfBirth } : {}),
+      ...(body.gender ? { gender: body.gender } : {}),
     }
     // Never downgrade consent here; opting out happens explicitly (STOP or unsubscribe).
     if (consentGiven) {
@@ -148,6 +151,7 @@ async function handler(req: PayloadRequest): Promise<Response> {
         ...(body.landingPath ? { landingPath: sanitizeText(body.landingPath) } : {}),
         ...(body.message ? { message: sanitizeText(body.message) } : {}),
         ...(body.dateOfBirth ? { dateOfBirth: body.dateOfBirth } : {}),
+        ...(body.gender ? { gender: body.gender } : {}),
         ...(schoolNote ? { notes: schoolNote } : {}),
         marketingConsent: consentGiven,
         ...(consentGiven
