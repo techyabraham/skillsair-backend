@@ -138,6 +138,7 @@ export async function LeadSummary(props: Props) {
   const utm = (lead.utm ?? {}) as Record<string, string | undefined>
   const facts: Array<[string, React.ReactNode]> = [
     ['Date of birth', lead.dateOfBirth ? `${String(lead.dateOfBirth)} (age ${ageOn(String(lead.dateOfBirth)) ?? '?'})` : '–'],
+    ['Gender', lead.gender === 'male' ? 'Male' : lead.gender === 'female' ? 'Female' : '–'],
     ['Current situation', String(lead.currentStatus ?? '–').replace(/_/g, ' ')],
     ['Device', String(lead.device ?? '–').replace(/_/g, ' ')],
     ['Weekly hours', String(lead.weeklyHours ?? '–').replace(/_/g, '–').replace('under–5', 'Under 5').replace('8–plus', '8+')],

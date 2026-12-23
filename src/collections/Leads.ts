@@ -118,6 +118,16 @@ export const Leads: CollectionConfig = {
                 admin: { description: 'From the Apply form (YYYY-MM-DD). Never used to decide who qualifies.' },
               },
               {
+                name: 'gender',
+                type: 'select',
+                label: 'Gender',
+                options: [
+                  { label: 'Male', value: 'male' },
+                  { label: 'Female', value: 'female' },
+                ],
+                admin: { description: 'From the Apply form. Never used to decide who qualifies.' },
+              },
+              {
                 name: 'currentStatus',
                 type: 'select',
                 options: [
