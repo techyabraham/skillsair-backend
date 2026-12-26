@@ -9,7 +9,8 @@ import { initializeTransaction, verifyPlanConfiguration } from '../../lib/paysta
 import { generatePaystackReference } from '../../utils/generate-code.js'
 import { AppError } from '../../types/index.js'
 import { requirePrerequisites } from '../../lib/prerequisites.js'
-import { ownsCourseOutright, relationId } from '../../lib/course-access.js'
+import { ownsCourseForever, relationId } from '../../lib/course-access.js'
+import { isRenewalPlan } from '../../lib/renewal.js'
 import { oneOffCoursePrice } from '../../lib/pricing.js'
 import { assertCanStartPlan, assertManualRenewalAllowed, assertNoCurrentSubscription, findRenewableManualSubscription } from '../../lib/subscription-guards.js'
 import { billingFor, PAYMENT_METHODS, paystackChannels } from '../../lib/billing.js'
@@ -106,7 +107,7 @@ async function handler(req: PayloadRequest): Promise<Response> {
     courseId = course.id
     await requirePrerequisites(payload, user.id, course.id)
     const existingEnrollment = await payload.find({ collection: 'enrollments', where: { and: [{ student: { equals: user.id } }, { course: { equals: course.id } }] }, limit: 1, overrideAccess: true })
-    if (ownsCourseOutright(existingEnrollment.docs[0])) throw new AppError('ALREADY_EXISTS', 'You already own this course')
+    if (await ownsCourseForever(payload, existingEnrollment.docs[0], user.id)) throw new AppError('ALREADY_EXISTS', 'You already own this course')
     description = course.title
   } else {
     if (!body.planId || !isValidPayloadId(body.planId)) {
@@ -117,7 +118,8 @@ async function handler(req: PayloadRequest): Promise<Response> {
       .catch(() => null)) as unknown as PlanDoc | null
     // A scholarship plan the owner has switched off (the fee changed) is still open to the learners locked to it;
     // the access guard below decides, and refuses everyone else.
-    if (!plan || (!plan.isActive && plan.kind !== 'scholarship')) {
+    // A learner's own earlier plan stays open to them at its price, even once switched off (see renewal.ts).
+    if (!plan || (!plan.isActive && plan.kind !== 'scholarship' && !(await isRenewalPlan(payload, user.id, plan)))) {
       throw new AppError('NOT_FOUND', 'Plan not found')
     }
     await assertCanStartPlan(payload, plan, user.id)
@@ -127,7 +129,7 @@ async function handler(req: PayloadRequest): Promise<Response> {
     if (!subscribedCourse || subscribedCourse.status !== 'published') throw new AppError('NOT_FOUND', 'Subscription course is unavailable')
     await requirePrerequisites(payload, user.id, subscribedCourseId)
     const existingEnrollment = await payload.find({ collection: 'enrollments', where: { and: [{ student: { equals: user.id } }, { course: { equals: subscribedCourseId } }] }, limit: 1, overrideAccess: true })
-    if (ownsCourseOutright(existingEnrollment.docs[0])) throw new AppError('ALREADY_EXISTS', 'You already own this course')
+    if (await ownsCourseForever(payload, existingEnrollment.docs[0], user.id)) throw new AppError('ALREADY_EXISTS', 'You already own this course')
     const renewable = await findRenewableManualSubscription(payload, user.id, Number(subscribedCourseId))
     if (renewable) {
       assertManualRenewalAllowed(renewable, billing)

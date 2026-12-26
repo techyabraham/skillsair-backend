@@ -13,7 +13,7 @@ vi.mock('./leads.js', () => ({
   scoreLeadEvent: () => ({}),
 }))
 vi.mock('./prerequisites.js', () => ({ requirePrerequisites: async () => undefined }))
-vi.mock('./course-access.js', () => ({ ownsCourseOutright: () => false }))
+vi.mock('./course-access.js', () => ({ ownsCourseOutright: () => false, ownsCourseForever: async () => false }))
 vi.mock('./subscription-guards.js', () => ({
   findRenewableManualSubscription: async () => null,
   assertNoCurrentSubscription: async () => undefined,

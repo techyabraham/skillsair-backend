@@ -112,6 +112,7 @@ import { emailPreviewEndpoint } from './src/endpoints/email/preview.js'
 import { emailEditorEndpoints } from './src/endpoints/email/editor.js'
 import { myPlansEndpoint, studioPlanResetEndpoint } from './src/endpoints/courses/plan.js'
 import { updateCardEndpoint } from './src/endpoints/billing/update-card.js'
+import { billingStatusEndpoint } from './src/endpoints/billing/status.js'
 import { whatsappVerifyEndpoint, whatsappWebhookEndpoint } from './src/endpoints/whatsapp/webhook.js'
 import { supportEndpoints } from './src/endpoints/support/index.js'
 import { pulseEndpoints } from './src/endpoints/pulse/index.js'
@@ -360,6 +361,7 @@ export default buildConfig(mountPrefixedEndpoints({
     emailPreviewEndpoint,
     ...emailEditorEndpoints,
     updateCardEndpoint,
+    billingStatusEndpoint,
     myPlansEndpoint,
     studioPlanResetEndpoint,
     ...supportEndpoints,

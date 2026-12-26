@@ -8,7 +8,7 @@ import { createTransferCharge } from './paystack.js'
 import { buildOffer, findPublishedCourseBySlug } from './offers.js'
 import { findLeadByEmail, findLeadByPhone, normalizePhone, scoreLeadEvent, type LeadDoc } from './leads.js'
 import { requirePrerequisites } from './prerequisites.js'
-import { ownsCourseOutright } from './course-access.js'
+import { ownsCourseForever } from './course-access.js'
 import { assertManualRenewalAllowed, assertNoCurrentSubscription, findRenewableManualSubscription } from './subscription-guards.js'
 import { prepareSubscriptionCheckout, rollbackCheckout, type CheckoutPlan, type PreparedCheckout } from './subscription-checkout.js'
 import { attachOrder } from './coupons.js'
@@ -139,7 +139,7 @@ export async function startChatEnrolment(payload: Payload, input: ChatEnrolInput
 
   await requirePrerequisites(payload, user.id, course.id)
   const enrolment = await payload.find({ collection: 'enrollments', where: { and: [{ student: { equals: user.id } }, { course: { equals: course.id } }] }, limit: 1, overrideAccess: true })
-  if (ownsCourseOutright(enrolment.docs[0])) throw new AppError('ALREADY_EXISTS', 'already_owned')
+  if (await ownsCourseForever(payload, enrolment.docs[0], user.id)) throw new AppError('ALREADY_EXISTS', 'already_owned')
 
   // A learner on a month-by-month plan pays for their next month; anyone else starts a new plan.
   let renewsSubscriptionId: number | undefined

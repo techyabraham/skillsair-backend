@@ -1,3 +1,4 @@
+import { findRenewalPlan } from './renewal.js'
 import type { Payload } from 'payload'
 import { certificatePrice, getScholarshipWindow, oneOffCoursePrice, windowIsOpen } from './pricing.js'
 import { NO_LOCK, getPriceLock, type PriceLockReason } from './price-lock.js'
@@ -51,8 +52,10 @@ export interface Offer {
   effectivePrice: number
   /** "monthly" while a window is open (scholarship plan), otherwise "once". */
   billing: 'monthly' | 'once'
-  /** The scholarship plan this learner can start (null if there is none for them yet). */
+  /** The scholarship plan this learner can start (null if there is none for them yet). For a returning learner, their own earlier plan (see renewal.ts). */
   scholarshipPlanId: number | null
+  /** True when this is a returning learner renewing at the price they enrolled at. */
+  renewal: boolean
   /** Which scholarship price that plan is: legacy ₦2,000 (locked), current (the fee set in Studio) or a coupon's price. */
   tier: ScholarshipTier | null
   /** What they pay each month on the scholarship plan, with VAT and the Paystack fee shown separately. */
@@ -163,12 +166,17 @@ export async function buildOffer(payload: Payload, course: OfferCourseDoc, userI
   )
   const standardPrice = oneOffCoursePrice(course)
   const lock = userId ? await getPriceLock(payload, userId, course.id, now) : { ...NO_LOCK, tier: null }
+  // A returning learner renews at the price they enrolled at, whatever the fee or window is now.
+  const renewal = userId ? await findRenewalPlan(payload, userId, course.id) : null
 
   let scholarshipPlan: PlanRow | undefined
   let coupon: OfferCoupon | null = null
   const typed = options.couponCode
   const hasCode = typeof typed === 'string' && typed.trim() !== ''
-  if (lock.locked) {
+  if (renewal) {
+    scholarshipPlan = renewal as unknown as PlanRow
+    if (hasCode) coupon = { code: normalizeCouponCode(typed) ?? String(typed).slice(0, 32), applied: false, message: 'You already have your own rate for this programme, so no coupon is needed.', remaining: null, endsAt: null }
+  } else if (lock.locked) {
     // The exact price they joined on (the owner may have changed the fee since, and switched that plan off).
     // With no price on record (a coupon learner's next programme), it is the plan on sale for their tier.
     scholarshipPlan = lock.tier
@@ -211,7 +219,8 @@ export async function buildOffer(payload: Payload, course: OfferCourseDoc, userI
     effectivePrice: scholarshipOn ? monthlyScholarship : standardPrice,
     billing: scholarshipOn ? 'monthly' : 'once',
     scholarshipPlanId: scholarshipPlan?.id ?? null,
-    tier: scholarshipPlan ? (planTier(scholarshipPlan) as ScholarshipTier) : null,
+    tier: scholarshipPlan && planTier(scholarshipPlan) !== 'standard' ? (planTier(scholarshipPlan) as ScholarshipTier) : null,
+    renewal: Boolean(renewal),
     monthlyCharge,
     standardCharge: breakdown(oneOffCharge(standardPrice)),
     standardMonthlyCharge: standardMonthlyPrice ? breakdown(standardPlan ? planCharge(standardPlan) : chargeFor(standardMonthlyPrice, { vat: true })) : null,
@@ -221,9 +230,9 @@ export async function buildOffer(payload: Payload, course: OfferCourseDoc, userI
     windowOpen: open,
     couponsEnabled: window.couponsEnabled === true,
     closesAt: open ? window.closesAt ?? null : null,
-    priceLocked: lock.locked && scholarshipOn,
-    priceLockReason: lock.locked && scholarshipOn ? lock.reason : null,
-    priceLockEndsAt: lock.locked && scholarshipOn ? lock.endsAt : null,
+    priceLocked: (lock.locked || Boolean(renewal)) && scholarshipOn,
+    priceLockReason: scholarshipOn ? (renewal ? 'restart' : lock.locked ? lock.reason : null) : null,
+    priceLockEndsAt: lock.locked && !renewal && scholarshipOn ? lock.endsAt : null,
     cohortLabel: window.cohortLabel ?? '',
     durationMonths: course.durationMonths ?? 3,
     weeklyHours: course.weeklyHours ?? 8,

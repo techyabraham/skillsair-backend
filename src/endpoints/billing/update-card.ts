@@ -42,14 +42,21 @@ async function handler(req: PayloadRequest): Promise<Response> {
   const rows = found.docs as unknown as SubscriptionRow[]
   const priority: SubscriptionRow['status'][] = ['past_due', 'active', 'cancelled', 'expired']
   const subscription = [...rows].sort((a, b) => priority.indexOf(a.status) - priority.indexOf(b.status))[0]
-  if (!subscription) throw new AppError('NOT_FOUND', 'No subscription found')
+  if (!subscription) {
+    // No plan on record (moved over from WordPress, or enrolled from Studio): send them to pay for the
+    // programme they're enrolled in, at their own rate (see renewal.ts), instead of a dead end.
+    const enrolment = await req.payload.find({ collection: 'enrollments', where: { and: [{ student: { equals: user.id } }, { status: { equals: 'active' } }] }, sort: '-enrolledAt', limit: 1, depth: 1, overrideAccess: true })
+    const course = enrolment.docs[0]?.course as { slug?: string } | number | undefined
+    if (course && typeof course === 'object' && course.slug) return sendSuccess({ url: `/checkout?course=${encodeURIComponent(course.slug)}&renew=1`, mode: 'restart' })
+    throw new AppError('NOT_FOUND', 'No subscription found')
+  }
 
   if (subscription.billing === 'manual' || subscription.status === 'past_due' || subscription.status === 'expired') {
     const courseId = relationId(subscription.course)
     const course = courseId ? await req.payload.findByID({ collection: 'courses', id: courseId, depth: 0, overrideAccess: true }).catch(() => null) : null
     if (!course?.slug) throw new AppError('NOT_FOUND', 'Programme not found')
     const mode = subscription.billing === 'manual' && subscription.status !== 'expired' ? 'pay' : 'restart'
-    return sendSuccess({ url: `/checkout?course=${encodeURIComponent(String(course.slug))}`, mode })
+    return sendSuccess({ url: `/checkout?course=${encodeURIComponent(String(course.slug))}&renew=1`, mode })
   }
 
   if (!subscription.paystackSubscriptionCode) throw new AppError('VALIDATION_ERROR', 'Your plan is still being confirmed by Paystack. Please try again in a few minutes.')

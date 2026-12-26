@@ -4,7 +4,7 @@ import { logger } from './logger.js'
 import { addDays } from '../utils/date-helpers.js'
 import { planDayStart } from './guided-plan.js'
 import { issueCertificate } from '../hooks/courses/afterComplete.js'
-import { MANUAL_ENROLLMENT_REF, relationId } from './course-access.js'
+import { MANUAL_ENROLLMENT_REF, relationId, ownsCourseForever } from './course-access.js'
 import { withLock } from './locks.js'
 import { applyLeadEvent, findLeadForUser } from './leads.js'
 import { disableAtPaystack } from './billing.js'
@@ -181,7 +181,10 @@ async function fulfillLockedOrder(payload: Payload, orderId: number | string): P
       if (startRow.startsAt) planStartedAt = new Date(planDayStart(Date.parse(startRow.startsAt))).toISOString()
     }
     if (!enrollment) await payload.create({ collection: 'enrollments', data: { student: userId, course: courseId, status: 'active', orderId: doc.reference, subscription: subscriptionId, ...(planStartedAt ? { planStartedAt } : {}) }, overrideAccess: true })
-    else if (enrollment.subscription || enrollment.orderId === MANUAL_ENROLLMENT_REF) await payload.update({ collection: 'enrollments', id: enrollment.id, data: { subscription: subscriptionId, ...(enrollment.orderId === MANUAL_ENROLLMENT_REF ? { orderId: doc.reference } : {}), ...(planStartedAt ? { planStartedAt } : {}) }, overrideAccess: true })
+    // Point the enrolment at the plan just paid for, so access follows it. Covers a renewal, a Studio grant
+    // turning paid, and a WordPress learner whose dated access had ended (their enrolment had no plan, so it
+    // kept checking the old end date and they stayed locked out after paying). A one-time owner is left alone.
+    else if (!(await ownsCourseForever(payload, enrollment as unknown as Record<string, unknown>, userId))) await payload.update({ collection: 'enrollments', id: enrollment.id, data: { subscription: subscriptionId, ...(enrollment.orderId === MANUAL_ENROLLMENT_REF ? { orderId: doc.reference } : {}), ...(planStartedAt ? { planStartedAt } : {}) }, overrideAccess: true })
     // Card + later start: set up Paystack's monthly billing to begin when the second month is due.
     // A hiccup here never blocks the learner; the fulfilment job keeps retrying (see deferred-billing.ts).
     if (meta.deferredCard && !renewing && subscriptionId !== undefined) {
