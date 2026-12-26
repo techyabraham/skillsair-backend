@@ -8,7 +8,8 @@ import { isValidPayloadId } from '../../utils/sanitize.js'
 import { initializeTransaction, verifyPlanConfiguration } from '../../lib/paystack.js'
 import { generatePaystackReference } from '../../utils/generate-code.js'
 import { AppError } from '../../types/index.js'
-import { ownsCourseOutright, relationId } from '../../lib/course-access.js'
+import { ownsCourseForever, relationId } from '../../lib/course-access.js'
+import { isRenewalPlan } from '../../lib/renewal.js'
 import { requirePrerequisites } from '../../lib/prerequisites.js'
 import { assertCanStartPlan, assertNoCurrentSubscription } from '../../lib/subscription-guards.js'
 import { planCharge } from '../../lib/scholarship-tiers.js'
@@ -58,7 +59,7 @@ async function handler(req: PayloadRequest): Promise<Response> {
     .catch(() => null)) as unknown as PlanDoc | null
   // A scholarship plan the owner has switched off (the fee changed) is still open to the learners locked to it;
   // the access guard below decides, and refuses everyone else.
-  if (!plan || (!plan.isActive && plan.kind !== 'scholarship')) {
+  if (!plan || (!plan.isActive && plan.kind !== 'scholarship' && !(await isRenewalPlan(payload, user.id, plan)))) {
     throw new AppError('NOT_FOUND', 'Plan not found')
   }
   await assertCanStartPlan(payload, plan, user.id)
@@ -73,7 +74,7 @@ async function handler(req: PayloadRequest): Promise<Response> {
 
   await assertNoCurrentSubscription(payload, user.id, Number(courseId))
   const existingEnrollment = await payload.find({ collection: 'enrollments', where: { and: [{ student: { equals: user.id } }, { course: { equals: courseId } }] }, limit: 1, overrideAccess: true })
-  if (ownsCourseOutright(existingEnrollment.docs[0])) throw new AppError('ALREADY_EXISTS', 'You already own this course')
+  if (await ownsCourseForever(payload, existingEnrollment.docs[0], user.id)) throw new AppError('ALREADY_EXISTS', 'You already own this course')
 
   const userDoc = (await payload.findByID({
     collection: 'users',

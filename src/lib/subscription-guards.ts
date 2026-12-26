@@ -5,6 +5,7 @@ import { getPriceLock } from './price-lock.js'
 import { planTier, type PlanTier, type ScholarshipTier } from './scholarship-tiers.js'
 import { manualAccessEndsAt } from './billing.js'
 import { relationId } from './leads.js'
+import { isRenewalPlan } from './renewal.js'
 
 /**
  * Who may start which plan (the server decides; the browser only names a plan):
@@ -54,10 +55,13 @@ export function decidePlanAccess(input: {
   return { allowed: true, viaLock: false, tier }
 }
 
-type GuardedPlan = { kind?: string | null; scholarshipTier?: string | null; course?: unknown; price?: number | null; isActive?: boolean | null }
+type GuardedPlan = { id?: number | string; kind?: string | null; scholarshipTier?: string | null; course?: unknown; price?: number | null; isActive?: boolean | null }
 
 export async function planAccess(payload: Payload, plan: GuardedPlan, userId: number, now = Date.now()): Promise<PlanAccess> {
   const tier = planTier(plan)
+  // Renewing at the price they enrolled at (see renewal.ts): their own plan for this programme is
+  // always open to them, window or not, switched off or not.
+  if (plan.id !== undefined && (await isRenewalPlan(payload, userId, { id: plan.id, course: plan.course }))) return { allowed: true, viaLock: true, tier }
   if (tier === 'standard') return { allowed: true, viaLock: false, tier }
   const windowOpen = windowIsOpen(await getScholarshipWindow(payload), now)
   const courseId = Number(relationId(plan.course))

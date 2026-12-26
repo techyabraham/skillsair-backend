@@ -14,6 +14,18 @@ export function ownsCourseOutright(enrollment: Record<string, unknown> | undefin
   return Boolean(enrollment) && !enrollment?.subscription && enrollment?.orderId !== MANUAL_ENROLLMENT_REF
 }
 
+/**
+ * Owns the programme for good: a one-time purchase with no end date. A WordPress learner whose
+ * access ran to a date (`accessExpiresAt` on the account) looks like a one-time purchase (an
+ * enrolment with no plan), but their access ends, so they must be able to pay again. Checking only
+ * the enrolment told them "You already own this course" and left them locked out.
+ */
+export async function ownsCourseForever(payload: Payload, enrollment: Record<string, unknown> | undefined, userId: number | string): Promise<boolean> {
+  if (!ownsCourseOutright(enrollment)) return false
+  const user = (await payload.findByID({ collection: 'users', id: userId, depth: 0, overrideAccess: true }).catch(() => null)) as { accessExpiresAt?: string | null } | null
+  return !user?.accessExpiresAt
+}
+
 export function relationId(value: unknown): number | string | undefined {
   if (value == null) return undefined
   if (typeof value === 'object' && 'id' in value) return (value as { id: number | string }).id
