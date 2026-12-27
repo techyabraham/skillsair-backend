@@ -1,4 +1,5 @@
 import { attributeUser, attributionSnapshot } from '../../lib/ambassadors/attribution.js'
+import { cameFromData, cameFromSchema } from '../../lib/came-from.js'
 import type { Endpoint, PayloadRequest } from 'payload'
 import { z } from 'zod'
 import { parseBody, sendSuccess, asyncHandler, readJsonBody } from '../../middleware/validate.js'
@@ -22,6 +23,7 @@ import { cleanAdContext } from '../../lib/meta-capi.js'
 
 const initiateSchema = z.object({
   attribution: z.string().max(1000).optional(),
+  cameFrom: cameFromSchema,
   // Meta ads measurement: cookie choice and browser details from the website (see meta-capi.ts).
   adContext: z.unknown().optional(),
   type: z.enum(['course', 'subscription']),
@@ -187,6 +189,8 @@ async function handler(req: PayloadRequest): Promise<Response> {
         currency: 'NGN',
         status: 'pending',
         reference,
+        // The visits that led to this checkout; the orders hook falls back to the account's.
+        ...cameFromData(body.cameFrom),
         metadata: { ...snapshot, paymentMethod, ...orderMetadata, ...(adContext ? { adContext } : {}), ...(body.type === 'subscription' ? { billing } : {}), ...(renewsSubscriptionId ? { renewsSubscriptionId } : {}) },
       },
       overrideAccess: true,

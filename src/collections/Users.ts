@@ -3,6 +3,8 @@ import { encryptField, decryptField, validateEncryptedE164 } from '../utils/sani
 import { usersBeforeCreate } from '../hooks/users/beforeCreate.js'
 import { usersAfterCreate } from '../hooks/users/afterCreate.js'
 import { pulseAccount } from '../hooks/pulse-people.js'
+import { userCameFrom } from '../hooks/came-from.js'
+import { cameFromFields } from '../lib/came-from.js'
 import { resolveAuthUser } from '../middleware/authenticate.js'
 import { STUDIO_GROUP } from '../admin/studio-config.js'
 
@@ -22,7 +24,8 @@ export const Users: CollectionConfig = {
   admin: {
     group: STUDIO_GROUP.learners,
     useAsTitle: 'email',
-    defaultColumns: ['firstName', 'role', 'activeSubscriptions', 'lastLoginAt', 'createdAt'],
+    defaultColumns: ['firstName', 'role', 'activeSubscriptions', 'cameFrom', 'lastLoginAt', 'createdAt'],
+    components: { beforeListTable: [{ path: '/src/admin/lists/copy-sources#CopySources', clientProps: { collectionSlug: 'users' } }] },
   },
   access: {
     read: async ({ req, id }) => {
@@ -41,7 +44,7 @@ export const Users: CollectionConfig = {
     delete: ({ req }) => req.user?.role === 'admin',
   },
   hooks: {
-    beforeChange: [usersBeforeCreate],
+    beforeChange: [usersBeforeCreate, userCameFrom],
     afterChange: [usersAfterCreate, pulseAccount],
   },
   fields: [
@@ -137,6 +140,7 @@ export const Users: CollectionConfig = {
             },
           ],
         },
+        { label: 'Came from', fields: [cameFromFields()] },
         {
           label: 'Access and consent',
           fields: [

@@ -10,6 +10,7 @@ import { isDateOfBirth } from '../../lib/date-of-birth.js'
 import { AppError } from '../../types/index.js'
 import { attributeLead } from '../../lib/ambassadors/attribution.js'
 import { logger } from '../../lib/logger.js'
+import { cameFromData, cameFromSchema, legacyLeadCameFrom, mergeCameFrom } from '../../lib/came-from.js'
 import { evaluateQuiz, publishedProgrammes, queueQuizMessages, quizLeadData, quizSubmissionSchema, resolveTopOpen, saveQuizResult, type EvaluatedQuiz } from '../../lib/career-quiz.js'
 
 const optionalText = (max: number) => z.string().trim().max(max).optional()
@@ -37,6 +38,8 @@ const leadSchema = z.object({
     .optional(),
   referrer: optionalText(500),
   landingPath: optionalText(500),
+  // First and latest visit (full links), from the site's sa_attr and sa_last cookies.
+  cameFrom: cameFromSchema,
   marketingConsent: z.boolean().optional(),
   marketingConsentText: optionalText(1000),
   message: optionalText(2000),
@@ -112,6 +115,7 @@ async function handler(req: PayloadRequest): Promise<Response> {
   const existing = await findLeadByEmail(payload, email)
   const consentGiven = body.marketingConsent === true
   const utm = cleanUtm(body.utm)
+  const cameFrom = cameFromData(body.cameFrom)
 
   let lead: LeadDoc
   if (existing) {
@@ -125,6 +129,12 @@ async function handler(req: PayloadRequest): Promise<Response> {
       ...(body.dateOfBirth ? { dateOfBirth: body.dateOfBirth } : {}),
       ...(body.gender ? { gender: body.gender } : {}),
     }
+    // A returning applicant keeps their first visit; their latest visit is updated.
+    // (An applicant from before this release: their first visit is what their older fields recorded.)
+    const existingDoc = existing as unknown as Record<string, unknown>
+    if (!existingDoc.cameFrom) mergeCameFrom(data, legacyLeadCameFrom(existingDoc as Parameters<typeof legacyLeadCameFrom>[0]))
+    mergeCameFrom(data, cameFrom, { latest: 'replace' })
+    if (existingDoc.cameFrom) for (const key of ['cameFrom', 'cameFromCampaign', 'cameFromAd', 'firstLink', 'firstReferrer', 'firstVisitAt']) delete data[key]
     // Never downgrade consent here; opting out happens explicitly (STOP or unsubscribe).
     if (consentGiven) {
       data.marketingConsent = true
@@ -149,6 +159,7 @@ async function handler(req: PayloadRequest): Promise<Response> {
         ...(utm ? { utm } : {}),
         ...(body.referrer ? { referrer: sanitizeText(body.referrer) } : {}),
         ...(body.landingPath ? { landingPath: sanitizeText(body.landingPath) } : {}),
+        ...cameFrom,
         ...(body.message ? { message: sanitizeText(body.message) } : {}),
         ...(body.dateOfBirth ? { dateOfBirth: body.dateOfBirth } : {}),
         ...(body.gender ? { gender: body.gender } : {}),

@@ -1,4 +1,5 @@
 import { attributeUser, attributionSnapshot } from '../../lib/ambassadors/attribution.js'
+import { cameFromData, cameFromSchema } from '../../lib/came-from.js'
 import type { Endpoint, PayloadRequest } from 'payload'
 import { z } from 'zod'
 import { parseBody, sendSuccess, asyncHandler, readJsonBody } from '../../middleware/validate.js'
@@ -18,6 +19,7 @@ import { attachOrder } from '../../lib/coupons.js'
 
 const subscribeSchema = z.object({
   attribution: z.string().max(1000).optional(),
+  cameFrom: cameFromSchema,
   planId: z.string().min(1),
 })
 
@@ -101,6 +103,8 @@ async function handler(req: PayloadRequest): Promise<Response> {
       currency: 'NGN',
       status: 'pending',
       reference,
+      // The visits that led to this checkout; the orders hook falls back to the account's.
+      ...cameFromData(body.cameFrom),
       metadata: { ...snapshot, paymentMethod: 'paystack', billing: 'card', ...prepared.metadata },
     },
     overrideAccess: true,

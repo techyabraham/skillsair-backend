@@ -572,3 +572,24 @@ export function AltTextCell(props: CellProps) {
   const alt = String(props.cellData ?? '').trim()
   return alt ? <span className="sa-cell__story">{alt}</span> : <StatusPill tone="caution">Alt text missing</StatusPill>
 }
+
+/** A recorded link (where they came from): the page and its tags, opens in a new tab, with copy. */
+export function LinkCell(props: CellProps) {
+  const value = typeof props.cellData === 'string' ? props.cellData : ''
+  if (!value) return empty
+  let label = value
+  try {
+    const url = new URL(value)
+    label = `${url.host.replace(/^www\./, '')}${url.pathname === '/' ? '' : url.pathname}${url.search ? ' ?' + url.searchParams.toString().slice(0, 60) : ''}`
+  } catch {
+    // Shown as recorded.
+  }
+  return (
+    <span className="sa-cell__stack" style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+      <a href={value} target="_blank" rel="noopener noreferrer nofollow" title={value} style={{ maxWidth: 260, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+        {label}
+      </a>
+      <CopyButton value={value} label="Copy link" />
+    </span>
+  )
+}

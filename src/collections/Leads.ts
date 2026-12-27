@@ -7,6 +7,7 @@ import { resumeLeadEndpoint } from '../endpoints/leads/resume.js'
 import { leadDoneEndpoint, leadUnsubscribeEndpoint, leadWhatsAppReplyEndpoint } from '../endpoints/leads/admin-actions.js'
 import { STUDIO_GROUP } from '../admin/studio-config.js'
 import { pulseApplicant } from '../hooks/pulse-people.js'
+import { cameFromFields } from '../lib/came-from.js'
 import { isDateOfBirth } from '../lib/date-of-birth.js'
 
 const isAdmin = ({ req }: { req: { user?: unknown } }) =>
@@ -26,10 +27,10 @@ export const Leads: CollectionConfig = {
   admin: {
     group: STUDIO_GROUP.admissions,
     useAsTitle: 'firstName',
-    defaultColumns: ['firstName', 'course', 'status', 'score', 'needsHuman', 'source', 'createdAt'],
+    defaultColumns: ['firstName', 'course', 'status', 'score', 'needsHuman', 'source', 'cameFrom', 'createdAt'],
     listSearchableFields: ['firstName', 'email'],
     components: {
-      beforeListTable: ['/src/admin/lists/strips#LeadsStrip'],
+      beforeListTable: ['/src/admin/lists/strips#LeadsStrip', { path: '/src/admin/lists/copy-sources#CopySources', clientProps: { collectionSlug: 'leads' } }],
       edit: { beforeDocumentControls: ['/src/admin/edit/LeadDocActions#LeadDocActions'] },
     },
     description:
@@ -171,6 +172,7 @@ export const Leads: CollectionConfig = {
               { name: 'quizAnswers', type: 'json', admin: { readOnly: true } },
             ],
           },
+          cameFromFields(),
           {
             type: 'collapsible',
             label: 'Source',

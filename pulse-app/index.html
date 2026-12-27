@@ -128,6 +128,45 @@
       </p>
     </section>
 
+    <section class="trace" aria-labelledby="trace-title">
+      <h2 id="trace-title">Where every person came from</h2>
+      <p class="trace-lede">Each applicant, account and enrolment with the visit that first brought them and their latest one before it: the source, campaign, ad and the exact link.</p>
+      <div class="chips" role="radiogroup" aria-label="Period" id="trace-period">
+        <button type="button" role="radio" data-value="today" aria-checked="false">Today</button>
+        <button type="button" role="radio" data-value="7d" aria-checked="false">7 days</button>
+        <button type="button" role="radio" data-value="month" aria-checked="true">This month</button>
+        <button type="button" role="radio" data-value="30d" aria-checked="false">30 days</button>
+        <button type="button" role="radio" data-value="all" aria-checked="false">All time</button>
+      </div>
+      <div class="chips" role="radiogroup" aria-label="Who" id="trace-kind">
+        <button type="button" role="radio" data-value="all" aria-checked="true">Everyone</button>
+        <button type="button" role="radio" data-value="enrolment" aria-checked="false">Enrolments</button>
+        <button type="button" role="radio" data-value="applicant" aria-checked="false">Applicants</button>
+        <button type="button" role="radio" data-value="account" aria-checked="false">Accounts</button>
+      </div>
+
+      <div class="copy-bar">
+        <button type="button" id="trace-copy" class="primary small">Copy all</button>
+        <button type="button" id="trace-copy-links" class="quiet small">Copy links only</button>
+        <button type="button" id="trace-csv" class="quiet small">Download CSV</button>
+      </div>
+      <p class="copy-note" id="trace-note" aria-live="polite">Copy all pastes into Google Sheets or Excel with each detail in its own column.</p>
+
+      <h3 class="sources-title">By source</h3>
+      <div class="table-wrap"><table class="tally" id="trace-totals"></table></div>
+
+      <h3 class="sources-title">By campaign and ad</h3>
+      <div class="table-wrap"><table class="tally" id="trace-campaigns"></table></div>
+
+      <h3 class="sources-title" id="trace-people-title">People</h3>
+      <label class="source-pick">
+        <span>Came from</span>
+        <select id="trace-from"><option value="all">Anywhere</option></select>
+      </label>
+      <ol class="people" id="trace-people"></ol>
+      <button type="button" id="trace-more" class="quiet" hidden>Show more</button>
+    </section>
+
     <section class="feed" aria-labelledby="feed-title">
       <h2 id="feed-title">Latest</h2>
       <ol id="feed"></ol>

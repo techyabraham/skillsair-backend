@@ -1,4 +1,5 @@
 import { attributeUser, claimLeadAttribution } from '../../lib/ambassadors/attribution.js'
+import { cameFromData, cameFromSchema } from '../../lib/came-from.js'
 import type { Endpoint, PayloadRequest } from 'payload'
 import { z } from 'zod'
 import { parseBody, sendSuccess, asyncHandler, readJsonBody } from '../../middleware/validate.js'
@@ -18,6 +19,7 @@ const registerSchema = z.object({
   lastName: z.string().min(1).max(100),
   phone: z.string().min(7).max(25),
   attribution: z.string().max(1000).optional(),
+  cameFrom: cameFromSchema,
   marketingConsent: z.boolean().optional(),
   marketingConsentText: z.string().max(1000).optional(),
   leadToken: z.string().max(2000).optional(),
@@ -83,6 +85,8 @@ async function handler(req: PayloadRequest): Promise<Response> {
       phone,
       role: 'student',
       isStudent: true,
+      // Their visits; when the site sent none, the users hook copies the applicant record's.
+      ...cameFromData(body.cameFrom),
       ...(consent
         ? {
             marketingConsent: 'opted_in',
