@@ -31,6 +31,7 @@ import * as migration_20261221_090000_pulse_funnel from './20261221_090000_pulse
 import * as migration_20261223_090000_pulse_device_status from './20261223_090000_pulse_device_status.js';
 import * as migration_20261223_150000_lead_date_of_birth from './20261223_150000_lead_date_of_birth.js';
 import * as migration_20261223_170000_lead_gender from './20261223_170000_lead_gender.js';
+import * as migration_20261227_090000_came_from from './20261227_090000_came_from.js';
 
 export const migrations = [
   {
@@ -197,5 +198,10 @@ export const migrations = [
     up: migration_20261223_170000_lead_gender.up,
     down: migration_20261223_170000_lead_gender.down,
     name: '20261223_170000_lead_gender'
+  },
+  {
+    up: migration_20261227_090000_came_from.up,
+    down: migration_20261227_090000_came_from.down,
+    name: '20261227_090000_came_from'
   },
 ];

@@ -232,3 +232,39 @@ button, input { font: inherit; }
 @media (prefers-reduced-motion: reduce) {
   .status.live .dot, .metric.hit .bar, .metric.hit .value { animation: none; }
 }
+
+/* Where every person came from */
+.trace { margin-top: 40px; }
+.trace h2 { font-size: 20px; font-weight: 700; }
+.trace-lede { margin-top: 6px; color: var(--muted); font-size: 15px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.chips button {
+  min-height: 40px; padding: 0 14px; border: 1px solid var(--line); border-radius: 999px;
+  background: none; color: var(--muted); cursor: pointer;
+}
+.chips button[aria-checked="true"] { background: var(--line); color: var(--ink); border-color: var(--line); }
+.copy-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-top: 18px; }
+.copy-note { margin-top: 6px; color: var(--muted); font-size: 14px; }
+.copy-note.ok { color: var(--up); }
+.table-wrap { overflow-x: auto; margin-top: 8px; }
+.tally { width: 100%; border-collapse: collapse; font-size: 15px; }
+.tally th, .tally td { padding: 9px 8px 9px 0; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+.tally th:first-child, .tally td:first-child { text-align: left; white-space: normal; }
+.tally th { color: var(--muted); font-weight: 500; font-size: 13px; }
+.tally td small { display: block; color: var(--muted); font-size: 13px; }
+.tally .empty { text-align: left; color: var(--muted); }
+.people { list-style: none; margin: 10px 0 0; padding: 0; }
+.people li { padding: 12px 0; border-bottom: 1px solid var(--line); }
+.people .who { display: flex; justify-content: space-between; gap: 12px; }
+.people .who strong { font-weight: 700; }
+.people .when { color: var(--muted); font-size: 14px; white-space: nowrap; }
+.people .kind { display: inline-block; margin-right: 6px; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 700; color: #0d1b4b; }
+.people .kind.enrolment { background: #339900; color: #fff; }
+.people .kind.applicant { background: #FFD600; }
+.people .kind.account { background: #F97316; }
+.people .meta { margin-top: 4px; color: var(--muted); font-size: 14px; }
+.people .from { margin-top: 6px; font-size: 15px; }
+.people .from b { color: var(--air); font-weight: 700; }
+.people .link { display: block; margin-top: 4px; font-size: 13px; color: var(--ink); opacity: 0.85; overflow-wrap: anywhere; }
+.people .link span { color: var(--muted); }
+.people .empty { color: var(--muted); border: 0; }

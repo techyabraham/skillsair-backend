@@ -5,6 +5,8 @@ import { resolveAuthUser } from '../middleware/authenticate.js'
 import { STUDIO_GROUP } from '../admin/studio-config.js'
 import { DISPLAY_TITLES } from '../hooks/display-title.js'
 import { planDayStart } from '../lib/guided-plan.js'
+import { enrollmentCameFrom } from '../hooks/came-from.js'
+import { cameFromFields } from '../lib/came-from.js'
 
 function relationId(value: unknown): number | string | undefined {
   if (value === null || value === undefined) return undefined
@@ -19,7 +21,8 @@ export const Enrollments: CollectionConfig = {
   admin: {
     group: STUDIO_GROUP.learners,
     useAsTitle: 'displayTitle',
-    defaultColumns: ['student', 'course', 'status', 'progressPercent', 'enrolledAt'],
+    defaultColumns: ['student', 'course', 'status', 'cameFrom', 'progressPercent', 'enrolledAt'],
+    components: { beforeListTable: [{ path: '/src/admin/lists/copy-sources#CopySources', clientProps: { collectionSlug: 'enrollments' } }] },
   },
   access: {
     read: async ({ req }) => {
@@ -88,10 +91,12 @@ export const Enrollments: CollectionConfig = {
         { name: 'paceChangedAt', type: 'date', admin: { readOnly: true } },
       ],
     },
+    cameFromFields(),
   ],
   hooks: {
     afterChange: [afterEnroll, afterComplete],
     beforeChange: [
+      enrollmentCameFrom,
       ({ data, operation }) => {
         // The guided plan starts the day the enrolment is activated (a weekend start counts from
         // Monday); the days of that week already past are free.

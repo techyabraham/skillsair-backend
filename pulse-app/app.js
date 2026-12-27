@@ -78,6 +78,7 @@ function signOut(message) {
   clearTimeout(state.timer)
   state.summary = null
   state.lastEnrolmentId = null
+  trace.data = null
   $('#app').hidden = true
   $('#signin').hidden = false
   $('#signin-error').textContent = message || ''
@@ -258,6 +259,7 @@ async function poll() {
     state.lastFetch = Date.now()
     setStatus('live')
     render()
+    void loadTrace()
     await syncAlertsUi(summary.push?.publicKey)
     if (!state.alertsHealed) { state.alertsHealed = true; void healAlerts() }
   } catch (err) {
@@ -487,6 +489,153 @@ $('#ios-done').addEventListener('click', closeSheet)
 $('#ios-sheet').addEventListener('click', (event) => { if (event.target === event.currentTarget) closeSheet() })
 document.addEventListener('keydown', (event) => { if (event.key === 'Escape') closeSheet() })
 syncInstallUi()
+
+/* ---------------------------------------------------------------- where every person came from */
+
+const KIND_LABELS = { enrolment: 'Enrolment', applicant: 'Applicant', account: 'Account' }
+const trace = { period: 'month', kind: 'all', from: 'all', data: null, shown: 100, loadedAt: 0, loading: false }
+const TRACE_REFRESH_MS = 60_000
+
+function shortLink(url) {
+  try {
+    const u = new URL(url)
+    return `${u.host.replace(/^www\./, '')}${u.pathname === '/' ? '' : u.pathname}${u.search}`
+  } catch { return url }
+}
+const dateTime = (iso) => (iso ? new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Lagos' }) : '')
+
+async function loadTrace(force = false) {
+  if (trace.loading) return
+  if (!force && trace.data && Date.now() - trace.loadedAt < TRACE_REFRESH_MS) return
+  trace.loading = true
+  if (force) $('#trace-people').innerHTML = '<li class="empty">Loading…</li>'
+  try {
+    trace.data = await api(`/pulse/sources?period=${trace.period}&kind=${trace.kind}`)
+    trace.loadedAt = Date.now()
+    renderTrace()
+  } catch (err) {
+    if (err.message !== 'signed out') $('#trace-people').innerHTML = `<li class="empty">${escapeHtml(err.message)}</li>`
+  } finally {
+    trace.loading = false
+  }
+}
+
+function visibleRows() {
+  const rows = trace.data?.rows ?? []
+  return trace.from === 'all' ? rows : rows.filter((r) => r.from === trace.from)
+}
+
+function tallyTable(rows, first, firstCell) {
+  const cols = trace.kind === 'all' ? ['enrolment', 'applicant', 'account'] : [trace.kind]
+  const head = `<thead><tr><th scope="col">${first}</th>${cols.map((k) => `<th scope="col">${KIND_LABELS[k]}s</th>`).join('')}</tr></thead>`
+  const body = rows.length
+    ? rows.map((r) => `<tr><td>${firstCell(r)}</td>${cols.map((k) => `<td>${r[k].toLocaleString('en-NG')}</td>`).join('')}</tr>`).join('')
+    : `<tr><td class="empty" colspan="${cols.length + 1}">Nothing recorded for this period.</td></tr>`
+  return `${head}<tbody>${body}</tbody>`
+}
+
+function renderTrace() {
+  const d = trace.data
+  if (!d) return
+  $('#trace-totals').innerHTML = tallyTable(d.totals, 'Came from', (r) => escapeHtml(r.from))
+  $('#trace-campaigns').innerHTML = tallyTable(d.campaigns, 'Campaign · ad', (r) => `${escapeHtml(r.campaign)}${r.ad ? `<small>${escapeHtml(r.ad)}</small>` : ''}<small>${escapeHtml(r.from)}</small>`)
+
+  const select = $('#trace-from')
+  const froms = d.totals.map((t) => t.from)
+  if (trace.from !== 'all' && !froms.includes(trace.from)) trace.from = 'all'
+  select.innerHTML = ['all', ...froms].map((f) => `<option value="${escapeHtml(f)}">${f === 'all' ? 'Anywhere' : escapeHtml(f)}</option>`).join('')
+  select.value = trace.from
+
+  const rows = visibleRows()
+  $('#trace-people-title').textContent = `People (${rows.length.toLocaleString('en-NG')}${d.truncated ? '+' : ''})`
+  $('#trace-people').innerHTML = rows.length
+    ? rows.slice(0, trace.shown).map((r) => {
+        const extra = [r.detail, r.amount ? naira(r.amount) : '', r.email].filter(Boolean).map(escapeHtml).join(' · ')
+        const campaign = [r.campaign, r.ad].filter(Boolean).map(escapeHtml).join(' · ')
+        const latestDiffers = r.latestLink && r.latestLink !== r.firstLink
+        return `<li>
+          <div class="who"><span><span class="kind ${r.kind}">${KIND_LABELS[r.kind]}</span><strong>${escapeHtml(r.name)}</strong></span><span class="when">${dateTime(r.at)}</span></div>
+          ${extra ? `<p class="meta">${extra}</p>` : ''}
+          <p class="from">Came from <b>${escapeHtml(r.from)}</b>${campaign ? ` · ${campaign}` : ''}</p>
+          ${r.firstLink ? `<a class="link" href="${escapeHtml(r.firstLink)}" target="_blank" rel="noopener noreferrer nofollow"><span>First link: </span>${escapeHtml(shortLink(r.firstLink))}</a>` : ''}
+          ${r.referrer ? `<p class="link"><span>Site before: </span>${escapeHtml(shortLink(r.referrer))}</p>` : ''}
+          ${latestDiffers ? `<a class="link" href="${escapeHtml(r.latestLink)}" target="_blank" rel="noopener noreferrer nofollow"><span>Latest (${escapeHtml(r.latestFrom || '')}): </span>${escapeHtml(shortLink(r.latestLink))}</a>` : ''}
+        </li>`
+      }).join('')
+    : '<li class="empty">Nobody in this period.</li>'
+  $('#trace-more').hidden = rows.length <= trace.shown
+  if (d.truncated) $('#trace-note').textContent = 'This period has more people than Pulse lists at once (1,500). Pick a shorter period to copy them all.'
+}
+
+const TRACE_HEADERS = ['Type', 'Name', 'Email', 'Programme / form', 'Amount (₦)', 'Date', 'Came from', 'Campaign', 'Ad / post', 'First link', 'Site before', 'First visit', 'Latest from', 'Latest campaign', 'Latest ad / post', 'Latest link', 'Latest visit']
+function traceTable() {
+  return visibleRows().map((r) => [
+    KIND_LABELS[r.kind], r.name, r.email || '', r.detail || '', r.amount ?? '', dateTime(r.at),
+    r.from, r.campaign || '', r.ad || '', r.firstLink || '', r.referrer || '', dateTime(r.firstVisitAt),
+    r.latestFrom || '', r.latestCampaign || '', r.latestAd || '', r.latestLink || '', dateTime(r.latestVisitAt),
+  ].map((v) => String(v)))
+}
+
+async function copyText(text, done) {
+  const note = $('#trace-note')
+  try {
+    await navigator.clipboard.writeText(text)
+    note.textContent = done
+    note.classList.add('ok')
+  } catch {
+    // Older browsers: select a hidden textarea and copy.
+    const area = document.createElement('textarea')
+    area.value = text
+    area.setAttribute('readonly', '')
+    area.style.position = 'fixed'
+    area.style.opacity = '0'
+    document.body.append(area)
+    area.select()
+    const ok = document.execCommand('copy')
+    area.remove()
+    note.textContent = ok ? done : 'Couldn’t copy on this device. Use Download CSV instead.'
+    note.classList.toggle('ok', ok)
+  }
+  setTimeout(() => note.classList.remove('ok'), 5000)
+}
+
+$('#trace-copy').addEventListener('click', () => {
+  const rows = traceTable()
+  if (!rows.length) return
+  const tsv = [TRACE_HEADERS, ...rows].map((r) => r.map((v) => v.replace(/[\t\r\n]+/g, ' ')).join('\t')).join('\n')
+  void copyText(tsv, `Copied ${rows.length.toLocaleString('en-NG')} ${rows.length === 1 ? 'person' : 'people'}. Paste into Google Sheets or Excel.`)
+})
+$('#trace-copy-links').addEventListener('click', () => {
+  const links = visibleRows().map((r) => r.firstLink).filter(Boolean)
+  if (!links.length) { $('#trace-note').textContent = 'No links recorded for these people.'; return }
+  void copyText(links.join('\n'), `Copied ${links.length.toLocaleString('en-NG')} links, one per line.`)
+})
+$('#trace-csv').addEventListener('click', () => {
+  const rows = traceTable()
+  const cell = (v) => (/[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v)
+  const csv = [TRACE_HEADERS, ...rows].map((r) => r.map(cell).join(',')).join('\r\n')
+  const url = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' }))
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `skillsair-where-they-came-from-${trace.period}.csv`
+  document.body.append(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+})
+for (const group of ['period', 'kind']) {
+  $(`#trace-${group}`).addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-value]')
+    if (!button) return
+    trace[group] = button.dataset.value
+    trace.shown = 100
+    for (const b of $(`#trace-${group}`).querySelectorAll('button')) b.setAttribute('aria-checked', String(b === button))
+    $('#trace-note').textContent = 'Copy all pastes into Google Sheets or Excel with each detail in its own column.'
+    void loadTrace(true)
+  })
+}
+$('#trace-from').addEventListener('change', (event) => { trace.from = event.target.value; trace.shown = 100; renderTrace() })
+$('#trace-more').addEventListener('click', () => { trace.shown += 200; renderTrace() })
 
 /* ---------------------------------------------------------------- start */
 

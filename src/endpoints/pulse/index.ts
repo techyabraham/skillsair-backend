@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { asyncHandler, parseBody, readJsonBody, sendSuccess } from '../../middleware/validate.js'
 import { requireAuth } from '../../middleware/authenticate.js'
 import { AppError, type AuthUser } from '../../types/index.js'
+import { getSources, SOURCE_KINDS, SOURCE_PERIODS, type SourceKind, type SourcePeriod } from '../../lib/pulse-sources.js'
 import { getPulseHealth, getPulseSummary, pgCode, removeDevice, saveDevice, sendPulsePush, vapidPublicKey } from '../../lib/pulse.js'
 
 /**
@@ -29,6 +30,27 @@ async function summaryHandler(req: PayloadRequest): Promise<Response> {
   } catch (err) {
     if (pgCode(err) === '42P01' || pgCode(err) === '42703') {
       throw new AppError('FEATURE_DISABLED', 'Pulse’s database update hasn’t run yet. In Coolify, redeploy the migration runner, then run npm run migrate in its Terminal.')
+    }
+    throw err
+  }
+}
+
+/**
+ * GET /api/pulse/sources?period=today|7d|month|30d|all&kind=all|applicant|account|enrolment:
+ * where every applicant, account and enrolment came from (docs/SOURCES.md).
+ */
+async function sourcesHandler(req: PayloadRequest): Promise<Response> {
+  await requireOwner(req)
+  const url = new URL(req.url ?? '', 'http://localhost')
+  const periodParam = url.searchParams.get('period') ?? 'month'
+  const kindParam = url.searchParams.get('kind') ?? 'all'
+  const period = (SOURCE_PERIODS as readonly string[]).includes(periodParam) ? (periodParam as SourcePeriod) : 'month'
+  const kind = (SOURCE_KINDS as readonly string[]).includes(kindParam) ? (kindParam as SourceKind) : 'all'
+  try {
+    return noStore(sendSuccess(await getSources(req.payload, { period, kind })))
+  } catch (err) {
+    if (pgCode(err) === '42P01' || pgCode(err) === '42703') {
+      throw new AppError('FEATURE_DISABLED', 'The “where they came from” database update hasn’t run yet. In Coolify, redeploy the migration runner, then run npm run migrate in its Terminal.')
     }
     throw err
   }
@@ -75,6 +97,7 @@ async function healthHandler(req: PayloadRequest): Promise<Response> {
 export const pulseEndpoints: Endpoint[] = [
   { path: '/pulse/health', method: 'post', handler: asyncHandler(healthHandler) },
   { path: '/pulse/summary', method: 'get', handler: asyncHandler(summaryHandler) },
+  { path: '/pulse/sources', method: 'get', handler: asyncHandler(sourcesHandler) },
   { path: '/pulse/push/subscribe', method: 'post', handler: asyncHandler(subscribeHandler) },
   { path: '/pulse/push/unsubscribe', method: 'post', handler: asyncHandler(unsubscribeHandler) },
   { path: '/pulse/push/test', method: 'post', handler: asyncHandler(testHandler) },
