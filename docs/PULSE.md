@@ -103,3 +103,19 @@ Pulse keeps the phone's alerts working by itself:
 **Alert check** (bottom of the app, `POST /api/pulse/health`): server keys set, database up to
 date (lists any Pulse migration that hasn't run), notifications allowed on this phone, this phone
 registered, the last alert delivered and the last error. Each failing line says how to fix it.
+
+## Yesterday and any date (29 Dec 2026)
+
+The period tabs are **Today · Yesterday · This month · All time** (Today is the default). Under
+them, a date row reads **Pick a date**; on one day it becomes **‹ Monday 28 December ›**: the
+arrows step a day back or forward (forward from yesterday returns to Today), and tapping the date
+opens the phone's calendar (any day from 1 Jan 2020 to today).
+
+For one day, everything follows that Lagos day (00:00–24:00 WAT):
+- each number for that day, compared with **the whole day before**, with the 14 days ending on it;
+- money from enrolments and renewals that day;
+- Where people stopped: everyone who came in that day, and where each of them is **now**;
+- the day's events with their clock times (up to 100).
+
+`GET /api/pulse/day?date=YYYY-MM-DD` (admins only; cached 30 s). The "Where every person came
+from" section keeps its own period buttons.

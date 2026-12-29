@@ -119,3 +119,35 @@ export function noticeText(event: PulseNotice): { title: string; body: string } 
   if (event.kind === 'account') return { title: '🔑 New account', body: `${who} created an account.` }
   return { title: '👋 New applicant', body: `${who} gave their details${event.courseTitle ? ` for ${what}` : ''}.` }
 }
+
+/* ------------------------------------------------------------------------ */
+/* One Lagos day (Yesterday, or a date the owner picks)                     */
+/* ------------------------------------------------------------------------ */
+
+/** The earliest day Pulse lets you pick (before SkillsAir's records). */
+export const FIRST_DAY = '2020-01-01'
+
+/** YYYY-MM-DD of the Lagos day containing `ms`. */
+export function dayKeyOf(ms: number): string {
+  return new Date(ms + LAGOS_OFFSET).toISOString().slice(0, 10)
+}
+
+/**
+ * Start (UTC ms) of the Lagos day named YYYY-MM-DD, or null when it isn't a real date, is before
+ * FIRST_DAY or is after today in Lagos.
+ */
+export function dayStartOf(key: string, now: number): number | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(key)
+  if (!m) return null
+  const [y, mo, d] = [Number(m[1]), Number(m[2]) - 1, Number(m[3])]
+  const utc = Date.UTC(y, mo, d)
+  const check = new Date(utc)
+  if (check.getUTCFullYear() !== y || check.getUTCMonth() !== mo || check.getUTCDate() !== d) return null
+  if (key < FIRST_DAY || key > dayKeyOf(now)) return null
+  return utc - LAGOS_OFFSET
+}
+
+/** The 14 Lagos day keys ending with the day that starts at `dayStart`. */
+export function daysEnding(dayStart: number): string[] {
+  return Array.from({ length: 14 }, (_, i) => dayKeyOf(dayStart - (13 - i) * DAY))
+}

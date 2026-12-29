@@ -10,7 +10,7 @@ const SOURCE_LABELS = {
 const STAGE_COLORS = { details: '#FFD600', account: '#F97316', paid: '#339900' }
 
 const $ = (sel, root = document) => root.querySelector(sel)
-const state = { period: 'today', source: 'all', summary: null, lastEnrolmentId: null, lastFetch: 0, timer: null }
+const state = { period: 'today', date: null, day: null, dayLoadedAt: 0, source: 'all', summary: null, lastEnrolmentId: null, lastFetch: 0, timer: null }
 
 /* ---------------------------------------------------------------- auth */
 
@@ -89,6 +89,33 @@ function signOut(message) {
 const naira = (n) => `₦${Math.round(n).toLocaleString('en-NG')}`
 const plural = (n, one, many) => `${n.toLocaleString('en-NG')} ${n === 1 ? one : many}`
 
+/* One day (Yesterday or a picked date). Dates are Lagos days, YYYY-MM-DD. */
+const lagosToday = () => new Date(Date.now() + 3600e3).toISOString().slice(0, 10)
+const addDays = (key, n) => new Date(Date.parse(`${key}T12:00:00Z`) + n * 864e5).toISOString().slice(0, 10)
+const dayName = (key, opts) => new Date(`${key}T12:00:00Z`).toLocaleDateString('en-GB', { timeZone: 'UTC', ...opts })
+const shortDay = (key) => dayName(key, { weekday: 'short', day: 'numeric', month: 'short' })
+function longDay(key) {
+  const sameYear = key.slice(0, 4) === lagosToday().slice(0, 4)
+  return dayName(key, { weekday: 'long', day: 'numeric', month: 'long', ...(sameYear ? {} : { year: 'numeric' }) })
+}
+/** The date row's label: "Monday 28 December", or "Mon 28 December" on narrow phones. */
+function barDay(key) {
+  if (!window.matchMedia('(max-width: 400px)').matches) return longDay(key)
+  const sameYear = key.slice(0, 4) === lagosToday().slice(0, 4)
+  return dayName(key, { weekday: 'short', day: 'numeric', month: sameYear ? 'long' : 'short', ...(sameYear ? {} : { year: 'numeric' }) })
+}
+/** "yesterday" or "on Sun 28 Dec", to finish a sentence. */
+const onDay = (key) => (key === addDays(lagosToday(), -1) ? 'yesterday' : `on ${shortDay(key)}`)
+const dayView = () => state.period === 'day'
+const dayReady = () => dayView() && state.day?.date === state.date
+
+function compareDay(counts) {
+  const diff = counts.day - counts.previousDay
+  if (diff === 0) return 'Level with the day before'
+  const cls = diff > 0 ? 'up' : 'down'
+  return `<span class="${cls}">${Math.abs(diff).toLocaleString('en-NG')} ${diff > 0 ? 'more' : 'fewer'} than the day before</span>`
+}
+
 function compareLine(counts) {
   if (state.period === 'total') return 'Since SkillsAir began'
   const [now, then, when] = state.period === 'today'
@@ -102,9 +129,12 @@ function compareLine(counts) {
 }
 
 function render() {
+  renderDaybar()
+  if (dayView()) return renderDay()
   const s = state.summary
   if (!s) return
   for (const metric of document.querySelectorAll('.metric')) {
+    metric.classList.remove('loading')
     const counts = s.counts[metric.dataset.kind]
     $('[data-value]', metric).textContent = counts[state.period].toLocaleString('en-NG')
     $('[data-compare]', metric).innerHTML = compareLine(counts)
@@ -117,15 +147,85 @@ function render() {
   $('#revenue').innerHTML = state.period === 'total'
     ? ''
     : `<strong>${naira(money)}</strong> from enrolments and renewals ${state.period === 'today' ? 'today' : 'this month'}`
+  $('#feed-title').textContent = 'Latest'
   renderFunnel()
   renderFeed(s.recent)
+}
+
+/** The numbers, money, funnel and events for the chosen day. */
+function renderDay() {
+  const d = dayReady() ? state.day : null
+  for (const metric of document.querySelectorAll('.metric')) {
+    metric.classList.toggle('loading', !d)
+    if (!d) continue
+    const counts = d.counts[metric.dataset.kind]
+    $('[data-value]', metric).textContent = counts.day.toLocaleString('en-NG')
+    $('[data-compare]', metric).innerHTML = compareDay(counts)
+    const max = Math.max(1, ...counts.daily)
+    $('[data-spark]', metric).innerHTML = counts.daily
+      .map((n, i) => `<i style="height:${Math.max(4, Math.round((n / max) * 100))}%" title="${d.days[i]}: ${n}"></i>`)
+      .join('')
+  }
+  $('#feed-title').textContent = state.date === addDays(lagosToday(), -1) ? 'Yesterday' : longDay(state.date)
+  if (!d) return
+  $('#revenue').innerHTML = `<strong>${naira(d.revenue)}</strong> from enrolments and renewals ${onDay(d.date)}`
+  renderFunnel()
+  renderFeed(d.events, { clock: true, more: d.moreEvents })
+}
+
+/** "Pick a date" on the other tabs; "‹ Sunday, 28 December ›" on one day. */
+function renderDaybar() {
+  const today = lagosToday()
+  const input = $('#day-input')
+  input.max = today
+  const on = dayView()
+  $('#daybar').classList.toggle('on', on)
+  $('#day-prev').hidden = !on
+  $('#day-next').hidden = !on
+  $('#day-label').textContent = on ? barDay(state.date) : 'Pick a date'
+  if (on) {
+    input.value = state.date
+    $('#day-prev').disabled = state.date <= '2020-01-01'
+  }
+  const yesterday = addDays(today, -1)
+  for (const t of document.querySelectorAll('.period button')) {
+    const p = t.dataset.period
+    t.setAttribute('aria-selected', String(on ? p === 'yesterday' && state.date === yesterday : p === state.period))
+  }
+}
+
+/** Shows one day: today goes back to the Today tab; any other day loads its numbers. */
+function showDay(key) {
+  const today = lagosToday()
+  if (!key || key > today) return
+  if (key === today) { state.period = 'today'; state.date = null; render(); return }
+  state.period = 'day'
+  state.date = key
+  render()
+  void loadDay(true)
+}
+
+async function loadDay(force = false) {
+  if (!dayView()) return
+  const date = state.date
+  if (!force && state.day?.date === date && Date.now() - state.dayLoadedAt < 60_000) return
+  try {
+    const day = await api(`/pulse/day?date=${date}`)
+    if (state.date !== date) return // moved on while it loaded
+    state.day = day
+    state.dayLoadedAt = Date.now()
+    render()
+  } catch (err) {
+    if (err.message === 'signed out' || state.date !== date) return
+    $('#feed').innerHTML = `<li class="empty">${escapeHtml(err.message)}</li>`
+  }
 }
 
 const pct = (n, of) => (of ? Math.round((n / of) * 100) : 0)
 
 function renderFunnel() {
-  const rows = state.summary?.funnel?.[state.period] ?? []
-  const when = { today: 'today', month: 'this month', total: 'since SkillsAir began' }[state.period]
+  const rows = (dayView() ? (dayReady() ? state.day.funnel : []) : state.summary?.funnel?.[state.period]) ?? []
+  const when = dayView() ? onDay(state.date) : { today: 'today', month: 'this month', total: 'since SkillsAir began' }[state.period]
   const everyone = rows.reduce((a, r) => a + r.details + r.account + r.paid, 0)
   $('#funnel-lede').textContent = `${plural(everyone, 'person', 'people')} came in ${when}. This is where each of them is now.`
 
@@ -188,18 +288,23 @@ function describe(item) {
   return [`${who} ${verb}`, [from, item.courseTitle].filter(Boolean).map(escapeHtml).join(', ')]
 }
 
-function renderFeed(items) {
+const clockTime = (iso) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Lagos' })
+
+function renderFeed(items, { clock = false, more = false } = {}) {
   const list = $('#feed')
   if (!items.length) {
-    list.innerHTML = '<li class="empty">Nothing yet. New applicants, accounts, enrolments and renewals appear here as they happen.</li>'
+    list.innerHTML = clock
+      ? '<li class="empty">Nothing happened on this day.</li>'
+      : '<li class="empty">Nothing yet. New applicants, accounts, enrolments and renewals appear here as they happen.</li>'
     return
   }
-  list.innerHTML = items.slice(0, 20).map((item) => {
+  const shown = clock ? items : items.slice(0, 20)
+  list.innerHTML = shown.map((item) => {
     const [title, detail] = describe(item)
     return `<li><span class="k" style="background:${COLORS[item.kind]}"></span>
       <span class="what">${title}${detail ? `<small>${detail}</small>` : ''}</span>
-      <time datetime="${item.at}">${ago(item.at)}</time></li>`
-  }).join('')
+      <time datetime="${item.at}">${clock ? clockTime(item.at) : ago(item.at)}</time></li>`
+  }).join('') + (more ? '<li class="empty">Showing the latest 100 for this day.</li>' : '')
 }
 
 /* ---------------------------------------------------------------- live updates */
@@ -259,6 +364,7 @@ async function poll() {
     state.lastFetch = Date.now()
     setStatus('live')
     render()
+    void loadDay()
     void loadTrace()
     await syncAlertsUi(summary.push?.publicKey)
     if (!state.alertsHealed) { state.alertsHealed = true; void healAlerts() }
@@ -650,11 +756,17 @@ function showApp() {
 
 for (const tab of document.querySelectorAll('.period button')) {
   tab.addEventListener('click', () => {
+    if (tab.dataset.period === 'yesterday') return showDay(addDays(lagosToday(), -1))
     state.period = tab.dataset.period
-    for (const t of document.querySelectorAll('.period button')) t.setAttribute('aria-selected', String(t === tab))
+    state.date = null
     render()
   })
 }
+$('#day-prev').addEventListener('click', () => showDay(addDays(state.date, -1)))
+$('#day-next').addEventListener('click', () => showDay(addDays(state.date, 1)))
+const dayInput = $('#day-input')
+dayInput.addEventListener('click', () => { try { dayInput.showPicker() } catch { /* the browser opens it itself */ } })
+dayInput.addEventListener('change', () => { if (dayInput.value) showDay(dayInput.value) })
 $('#signin-form').addEventListener('submit', signIn)
 $('#signout').addEventListener('click', () => signOut())
 $('#source-filter').addEventListener('change', (event) => { state.source = event.target.value; renderFunnel() })
