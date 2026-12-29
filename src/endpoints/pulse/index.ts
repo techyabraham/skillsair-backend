@@ -4,7 +4,7 @@ import { asyncHandler, parseBody, readJsonBody, sendSuccess } from '../../middle
 import { requireAuth } from '../../middleware/authenticate.js'
 import { AppError, type AuthUser } from '../../types/index.js'
 import { getSources, SOURCE_KINDS, SOURCE_PERIODS, type SourceKind, type SourcePeriod } from '../../lib/pulse-sources.js'
-import { getPulseHealth, getPulseSummary, pgCode, removeDevice, saveDevice, sendPulsePush, vapidPublicKey } from '../../lib/pulse.js'
+import { getPulseDay, getPulseHealth, getPulseSummary, pgCode, removeDevice, saveDevice, sendPulsePush, vapidPublicKey } from '../../lib/pulse.js'
 
 /**
  * Pulse, the owner's live numbers app (/pulse). Admin accounts only; signed in with the normal
@@ -27,6 +27,22 @@ async function summaryHandler(req: PayloadRequest): Promise<Response> {
   await requireOwner(req)
   try {
     return noStore(sendSuccess({ ...(await getPulseSummary(req.payload)), push: { publicKey: vapidPublicKey() } }))
+  } catch (err) {
+    if (pgCode(err) === '42P01' || pgCode(err) === '42703') {
+      throw new AppError('FEATURE_DISABLED', 'Pulse’s database update hasn’t run yet. In Coolify, redeploy the migration runner, then run npm run migrate in its Terminal.')
+    }
+    throw err
+  }
+}
+
+/** GET /api/pulse/day?date=YYYY-MM-DD: the numbers, funnel and events for one Lagos day (Yesterday or a picked date). */
+async function dayHandler(req: PayloadRequest): Promise<Response> {
+  await requireOwner(req)
+  const date = new URL(req.url ?? '', 'http://localhost').searchParams.get('date') ?? ''
+  try {
+    const day = await getPulseDay(req.payload, date)
+    if (!day) throw new AppError('VALIDATION_ERROR', 'Pick a date between 1 January 2020 and today.')
+    return noStore(sendSuccess(day))
   } catch (err) {
     if (pgCode(err) === '42P01' || pgCode(err) === '42703') {
       throw new AppError('FEATURE_DISABLED', 'Pulse’s database update hasn’t run yet. In Coolify, redeploy the migration runner, then run npm run migrate in its Terminal.')
@@ -97,6 +113,7 @@ async function healthHandler(req: PayloadRequest): Promise<Response> {
 export const pulseEndpoints: Endpoint[] = [
   { path: '/pulse/health', method: 'post', handler: asyncHandler(healthHandler) },
   { path: '/pulse/summary', method: 'get', handler: asyncHandler(summaryHandler) },
+  { path: '/pulse/day', method: 'get', handler: asyncHandler(dayHandler) },
   { path: '/pulse/sources', method: 'get', handler: asyncHandler(sourcesHandler) },
   { path: '/pulse/push/subscribe', method: 'post', handler: asyncHandler(subscribeHandler) },
   { path: '/pulse/push/unsubscribe', method: 'post', handler: asyncHandler(unsubscribeHandler) },

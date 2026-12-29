@@ -21,6 +21,9 @@ import {
   applicantKey,
   asSource,
   chartDays,
+  dayKeyOf,
+  dayStartOf,
+  daysEnding,
   enrolmentKey,
   noticeText,
   pulseBounds,
@@ -239,6 +242,41 @@ export interface PulseSummary {
   lastId: number
 }
 
+/**
+ * Everyone who came in (an applicant, or an account made without applying) with the time they
+ * arrived and where they are now: details, account or paid. Shared by every funnel view.
+ */
+const STAGED_PEOPLE = sql`
+    WITH people AS (
+      SELECT l.source::text AS source, l.created_at AS arrived_at, coalesce(l.user_id, u.id) AS user_id,
+             (l.status::text = 'paid') AS lead_paid
+      FROM leads l
+      LEFT JOIN users u ON l.user_id IS NULL AND l.email IS NOT NULL AND lower(u.email) = lower(l.email) AND u.role = 'student'
+      UNION ALL
+      SELECT 'direct', u.created_at, u.id, false
+      FROM users u
+      WHERE u.role = 'student'
+        AND NOT EXISTS (SELECT 1 FROM leads l WHERE l.user_id = u.id)
+        AND NOT EXISTS (SELECT 1 FROM leads l WHERE lower(l.email) = lower(u.email))
+    ),
+    paid AS (SELECT DISTINCT user_id FROM orders WHERE status = 'success' AND type IN ('subscription', 'course')),
+    staged AS (
+      SELECT p.source, p.arrived_at,
+        CASE WHEN p.lead_paid OR pd.user_id IS NOT NULL THEN 'paid' WHEN p.user_id IS NOT NULL THEN 'account' ELSE 'details' END AS stage
+      FROM people p LEFT JOIN paid pd ON pd.user_id = p.user_id
+    )`
+
+function funnelRows(rows: Row[], column: string): FunnelRow[] {
+  return SOURCES.map((source) => {
+    const row: FunnelRow = { source, details: 0, account: 0, paid: 0 }
+    for (const r of rows) {
+      if (asSource(r.source) !== source) continue
+      row[r.stage as FunnelStage] += num(r[column])
+    }
+    return row
+  }).filter((row) => row.details + row.account + row.paid > 0)
+}
+
 let funnelCache: { key: string; at: number; value: Record<FunnelPeriod, FunnelRow[]> } | null = null
 const FUNNEL_TTL_MS = 15_000
 /** For tests. */
@@ -257,24 +295,7 @@ export async function getFunnel(payload: Payload, now = Date.now()): Promise<Rec
   const rows = await query<Row>(
     payload,
     sql`
-    WITH people AS (
-      SELECT l.source::text AS source, l.created_at AS arrived_at, coalesce(l.user_id, u.id) AS user_id,
-             (l.status::text = 'paid') AS lead_paid
-      FROM leads l
-      LEFT JOIN users u ON l.user_id IS NULL AND l.email IS NOT NULL AND lower(u.email) = lower(l.email) AND u.role = 'student'
-      UNION ALL
-      SELECT 'direct', u.created_at, u.id, false
-      FROM users u
-      WHERE u.role = 'student'
-        AND NOT EXISTS (SELECT 1 FROM leads l WHERE l.user_id = u.id)
-        AND NOT EXISTS (SELECT 1 FROM leads l WHERE lower(l.email) = lower(u.email))
-    ),
-    paid AS (SELECT DISTINCT user_id FROM orders WHERE status = 'success' AND type IN ('subscription', 'course')),
-    staged AS (
-      SELECT p.source, p.arrived_at,
-        CASE WHEN p.lead_paid OR pd.user_id IS NOT NULL THEN 'paid' WHEN p.user_id IS NOT NULL THEN 'account' ELSE 'details' END AS stage
-      FROM people p LEFT JOIN paid pd ON pd.user_id = p.user_id
-    )
+    ${STAGED_PEOPLE}
     SELECT source, stage,
       count(*) FILTER (WHERE arrived_at >= ${iso(b.todayStart)}::timestamptz)::int AS today,
       count(*) FILTER (WHERE arrived_at >= ${iso(b.monthStart)}::timestamptz)::int AS month,
@@ -282,16 +303,7 @@ export async function getFunnel(payload: Payload, now = Date.now()): Promise<Rec
     FROM staged GROUP BY 1, 2`,
   )
   const value = {} as Record<FunnelPeriod, FunnelRow[]>
-  for (const period of ['today', 'month', 'total'] as const) {
-    value[period] = SOURCES.map((source) => {
-      const row: FunnelRow = { source, details: 0, account: 0, paid: 0 }
-      for (const r of rows) {
-        if (asSource(r.source) !== source) continue
-        row[r.stage as FunnelStage] += num(r[period])
-      }
-      return row
-    }).filter((row) => row.details + row.account + row.paid > 0)
-  }
+  for (const period of ['today', 'month', 'total'] as const) value[period] = funnelRows(rows, period)
   funnelCache = { key, at: now, value }
   return value
 }
@@ -376,6 +388,103 @@ export async function getPulseSummary(payload: Payload, now = Date.now()): Promi
     lastId: num(lastRow?.id),
   }
 }
+
+/* ------------------------------------------------------------------------ */
+/* One day: Yesterday, or any date the owner picks                          */
+/* ------------------------------------------------------------------------ */
+
+export interface PulseDay {
+  date: string
+  previousDate: string
+  /** For each number: that day, and the whole day before. */
+  counts: Record<PulseKind, { day: number; previousDay: number; daily: number[] }>
+  /** The 14 days ending with this one (sparkline). */
+  days: string[]
+  revenue: number
+  /** Everyone who came in that day, by where they came from and where they are now. */
+  funnel: FunnelRow[]
+  /** That day's events, newest first (up to 100). */
+  events: PulseFeedItem[]
+  moreEvents: boolean
+}
+
+const dayCache = new Map<string, { at: number; value: PulseDay }>()
+const DAY_TTL_MS = 30_000
+
+/** Everything Pulse shows, for one Lagos day. Returns null for a date that isn't a real past day. */
+export async function getPulseDay(payload: Payload, date: string, now = Date.now()): Promise<PulseDay | null> {
+  const from = dayStartOf(date, now)
+  if (from === null) return null
+  const hit = dayCache.get(date)
+  if (hit && now - hit.at < DAY_TTL_MS) return hit.value
+  const DAY = 24 * 3600 * 1000
+  const to = from + DAY
+  const prev = from - DAY
+  const days = daysEnding(from)
+  const chartFrom = from - 13 * DAY
+  const kinds = sql.raw(PULSE_KINDS.map((k) => `'${k}'`).join(', '))
+  const eventsQuery = (withSource: boolean) =>
+    query<Row>(
+      payload,
+      sql`SELECT id, kind, occurred_at, amount::float AS amount, course_title, first_name, ${withSource ? sql`source` : sql`NULL AS source`}
+      FROM pulse_events WHERE kind IN (${kinds}) AND occurred_at >= ${iso(from)}::timestamptz AND occurred_at < ${iso(to)}::timestamptz
+      ORDER BY occurred_at DESC, id DESC LIMIT 101`,
+    )
+  const [series, revenue, funnel, events] = await Promise.all([
+    query<Row>(
+      payload,
+      sql`SELECT kind, to_char((occurred_at AT TIME ZONE 'UTC') + interval '1 hour', 'YYYY-MM-DD') AS day, count(*)::int AS n
+      FROM pulse_events WHERE kind IN (${kinds}) AND occurred_at >= ${iso(chartFrom)}::timestamptz AND occurred_at < ${iso(to)}::timestamptz
+      GROUP BY 1, 2`,
+    ),
+    query<Row>(
+      payload,
+      sql`SELECT coalesce(sum(amount), 0)::float AS total FROM pulse_events
+      WHERE kind IN ('enrolment', 'renewal') AND occurred_at >= ${iso(from)}::timestamptz AND occurred_at < ${iso(to)}::timestamptz`,
+    ),
+    query<Row>(
+      payload,
+      sql`${STAGED_PEOPLE}
+      SELECT source, stage, count(*)::int AS n FROM staged
+      WHERE arrived_at >= ${iso(from)}::timestamptz AND arrived_at < ${iso(to)}::timestamptz GROUP BY 1, 2`,
+    ),
+    eventsQuery(true).catch((err: unknown) => {
+      if (pgCode(err) !== UNDEFINED_COLUMN) throw err
+      return eventsQuery(false)
+    }),
+  ])
+  const previousDate = dayKeyOf(prev)
+  const counts = {} as PulseDay['counts']
+  for (const kind of PULSE_KINDS) {
+    const byDay = new Map(series.filter((r) => r.kind === kind).map((r) => [String(r.day), num(r.n)]))
+    const daily = days.map((d) => byDay.get(d) ?? 0)
+    counts[kind] = { day: daily[13] ?? 0, previousDay: daily[12] ?? 0, daily }
+  }
+  const value: PulseDay = {
+    date,
+    previousDate,
+    counts,
+    days,
+    revenue: num(revenue[0]?.total),
+    funnel: funnelRows(funnel, 'n'),
+    events: events.slice(0, 100).map((r) => ({
+      id: num(r.id),
+      kind: r.kind as PulseKind,
+      at: new Date(String(r.occurred_at)).toISOString(),
+      amount: r.amount === null ? null : num(r.amount),
+      courseTitle: (r.course_title as string | null) ?? null,
+      firstName: (r.first_name as string | null) ?? null,
+      source: r.source ? asSource(r.source) : null,
+    })),
+    moreEvents: events.length > 100,
+  }
+  if (dayCache.size > 60) dayCache.clear()
+  dayCache.set(date, { at: now, value })
+  return value
+}
+
+/** For tests. */
+export function clearDayCache(): void { dayCache.clear() }
 
 /* ------------------------------------------------------------------------ */
 /* Push notifications                                                       */

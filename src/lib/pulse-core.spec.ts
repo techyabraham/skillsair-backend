@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { chartDays, formatNaira, noticeText, pulseBounds, registrationKey } from './pulse-core.js'
+import { chartDays, dayKeyOf, dayStartOf, daysEnding, formatNaira, noticeText, pulseBounds, registrationKey } from './pulse-core.js'
 
 describe('pulse bounds (Lagos, UTC+1)', () => {
   it('starts the Lagos day at 23:00 UTC the evening before', () => {
@@ -50,5 +50,25 @@ describe('notification text', () => {
   it('copes with missing details', () => {
     expect(noticeText({ kind: 'enrolment' })).toEqual({ title: '🎉 New enrolment', body: 'Someone just enrolled in a programme.' })
     expect(formatNaira(null)).toBe('')
+  })
+})
+
+describe('one Lagos day (Yesterday / a picked date)', () => {
+  const now = Date.parse('2026-12-29T08:21:00Z') // 09:21 in Lagos
+  it('starts a Lagos day at 23:00 UTC the evening before', () => {
+    expect(new Date(dayStartOf('2026-12-28', now)!).toISOString()).toBe('2026-12-27T23:00:00.000Z')
+    expect(dayKeyOf(Date.parse('2026-12-28T23:30:00Z'))).toBe('2026-12-29') // 00:30 Lagos
+  })
+  it('accepts today and past days, refuses the future, nonsense and before 2020', () => {
+    expect(dayStartOf('2026-12-29', now)).not.toBeNull()
+    expect(dayStartOf('2026-12-30', now)).toBeNull()
+    expect(dayStartOf('2026-02-30', now)).toBeNull()
+    expect(dayStartOf('2019-12-31', now)).toBeNull()
+    expect(dayStartOf('28/12/2026', now)).toBeNull()
+  })
+  it('lists the 14 days ending with the chosen day', () => {
+    const days = daysEnding(dayStartOf('2026-12-28', now)!)
+    expect(days[0]).toBe('2026-12-15')
+    expect(days[13]).toBe('2026-12-28')
   })
 })

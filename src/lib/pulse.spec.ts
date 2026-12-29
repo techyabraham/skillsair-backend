@@ -14,7 +14,7 @@ vi.mock('web-push', () => ({
   },
 }))
 
-const { clearFunnelCache, getPulseHealth, getPulseSummary, recordPulse, recordPulseForLifecycle, saveDevice, sendPulsePush } = await import('./pulse.js')
+const { clearDayCache, clearFunnelCache, getPulseDay, getPulseHealth, getPulseSummary, recordPulse, recordPulseForLifecycle, saveDevice, sendPulsePush } = await import('./pulse.js')
 const funnelMigration = await import('../payload-migrations/20261221_090000_pulse_funnel.js')
 const migration = await import('../payload-migrations/20261217_090000_pulse.js')
 
@@ -217,6 +217,30 @@ describeWithDb('Pulse (owner numbers)', () => {
     expect(s.revenue).toEqual({ today: 6148, month: 11148 })
     expect(s.recent[0]).toMatchObject({ kind: 'renewal', amount: 3148 }) // newest first
     expect(s.lastId).toBeGreaterThan(0)
+  })
+
+  it('shows one past day: its numbers, the day before, money, events and who came in', async () => {
+    const now = Date.parse('2026-12-29T08:00:00Z')
+    clearDayCache()
+    // 28 Dec in Lagos runs 27 Dec 23:00 UTC → 28 Dec 23:00 UTC.
+    await recordPulse(payload, { key: 'e-28a', kind: 'enrolment', occurredAt: '2026-12-27T23:10:00Z', amount: 3148, firstName: 'Ada' }) // 00:10 on the 28th
+    await recordPulse(payload, { key: 'e-28b', kind: 'enrolment', occurredAt: '2026-12-28T15:00:00Z', amount: 2640 })
+    await recordPulse(payload, { key: 'r-28', kind: 'renewal', occurredAt: '2026-12-28T10:00:00Z', amount: 3148 })
+    await recordPulse(payload, { key: 'e-27', kind: 'enrolment', occurredAt: '2026-12-27T12:00:00Z', amount: 3148 }) // the day before
+    await recordPulse(payload, { key: 'e-29', kind: 'enrolment', occurredAt: '2026-12-28T23:05:00Z', amount: 3148 }) // 00:05 on the 29th: not the 28th
+    const lead = await newLead({ firstName: 'Kunle', email: 'kunle@example.test', source: 'quiz' })
+    await execute(payload, sql`UPDATE leads SET created_at = '2026-12-28T09:00:00Z' WHERE id = ${lead.id}`)
+
+    const day = await getPulseDay(payload, '2026-12-28', now)
+    expect(day).not.toBeNull()
+    expect(day!.previousDate).toBe('2026-12-27')
+    expect(day!.counts.enrolment).toMatchObject({ day: 2, previousDay: 1 })
+    expect(day!.counts.enrolment.daily.slice(-2)).toEqual([1, 2])
+    expect(day!.counts.renewal.day).toBe(1)
+    expect(day!.revenue).toBe(3148 + 2640 + 3148)
+    expect(day!.events.map((e) => e.kind)).toEqual(['enrolment', 'renewal', 'enrolment'])
+    expect(day!.funnel).toEqual([{ source: 'quiz', details: 1, account: 0, paid: 0 }])
+    expect(await getPulseDay(payload, '2026-12-30', now)).toBeNull() // future
   })
 
   it('removes a device the push service says is gone', async () => {

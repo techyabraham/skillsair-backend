@@ -74,8 +74,23 @@
 
     <div class="period" role="tablist" aria-label="Period">
       <button role="tab" data-period="today" aria-selected="true">Today</button>
+      <button role="tab" data-period="yesterday" aria-selected="false">Yesterday</button>
       <button role="tab" data-period="month" aria-selected="false">This month</button>
       <button role="tab" data-period="total" aria-selected="false">All time</button>
+    </div>
+
+    <div class="daybar" id="daybar">
+      <button type="button" id="day-prev" class="day-step" aria-label="Previous day" hidden>
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      <span class="day-pick">
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M3.5 10h17M8 3v4M16 3v4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        <span id="day-label">Pick a date</span>
+        <input type="date" id="day-input" min="2020-01-01" aria-label="Pick a date">
+      </span>
+      <button type="button" id="day-next" class="day-step" aria-label="Next day" hidden>
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
     </div>
 
     <section class="numbers" aria-label="Numbers">
