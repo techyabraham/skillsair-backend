@@ -9,7 +9,7 @@ import path from 'node:path'
 import { loadEnv } from 'payload/node'
 import { getPayload, handleEndpoints } from 'payload'
 
-import { generalApiRateLimiter } from './src/lib/rate-limiter.js'
+import { generalApiRateLimiter, skipsGeneralLimit } from './src/lib/rate-limiter.js'
 import { securityHeaders } from './src/middleware/security-headers.js'
 import { logger } from './src/lib/logger.js'
 import { isSupportAgentToken } from './src/lib/support.js'
@@ -68,6 +68,8 @@ const SIGNED_WEBHOOK_PATHS = new Set(['/api/whatsapp/webhook'])
 const SUPPORT_AGENT_PATHS = new Set(['/api/support/learner', '/api/support/login-link', '/api/support/email-code/start', '/api/support/email-code/check', '/api/support/programmes', '/api/support/offer', '/api/support/payment', '/api/support/payment/confirm', '/api/support/enrol'])
 app.use((req: ExpressRequest, res: ExpressResponse, next: NextFunction) => {
   if (SIGNED_WEBHOOK_PATHS.has(req.path)) return next()
+  // Lesson video and caption pieces: limited per learner in their own endpoints.
+  if (skipsGeneralLimit(req.path)) return next()
   if (SUPPORT_AGENT_PATHS.has(req.path) && isSupportAgentToken(req.get('authorization') ?? null)) return next()
   return generalApiRateLimiter(req, res, next)
 })
