@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { accountIdentity } from './rate-limiter.js'
+import { accountIdentity, generalRateLimitKeys, skipsGeneralLimit } from './rate-limiter.js'
 import { trustedBffClientIp } from '../middleware/validate.js'
 
 const headers = (values: Record<string, string>) => ({ get: (name: string) => values[name.toLowerCase()] ?? null })
@@ -20,4 +20,23 @@ test('the frontend’s visitor IP is trusted only with the matching BFF key', ()
   assert.equal(trustedBffClientIp(headers({ 'x-skillsair-client-ip': '102.89.1.2' })), null)
   process.env.BFF_SHARED_SECRET = ''
   assert.equal(trustedBffClientIp(headers({ 'x-skillsair-bff-key': SECRET, 'x-skillsair-client-ip': '102.89.1.2' })), null)
+})
+
+test('signed-in learners get their own general budget, with a looser per-IP backstop', () => {
+  assert.deepEqual(generalRateLimitKeys('102.89.1.2', null), [{ key: 'general:102.89.1.2', limit: 300 }])
+  assert.deepEqual(generalRateLimitKeys('102.89.1.2', 'Bearer short'), [{ key: 'general:102.89.1.2', limit: 300 }])
+  const a = generalRateLimitKeys('102.89.1.2', 'Bearer eyJhbGciOiJIUzI1NiJ9.learner-a.sig')
+  const b = generalRateLimitKeys('102.89.1.2', 'Bearer eyJhbGciOiJIUzI1NiJ9.learner-b.sig')
+  assert.equal(a.length, 2)
+  assert.notEqual(a[0]!.key, b[0]!.key, 'two learners on one mobile network have separate budgets')
+  assert.equal(a[0]!.limit, 300)
+  assert.deepEqual(a[1], { key: 'general:ip-signed-in:102.89.1.2', limit: 3000 })
+  assert.ok(!a[0]!.key.includes('learner-a'), 'the token itself never appears in a key')
+})
+
+test('only lesson video and caption pieces skip the general limit', () => {
+  assert.equal(skipsGeneralLimit('/api/stream/42'), true)
+  assert.equal(skipsGeneralLimit('/api/stream/42/captions/en.vtt'), true)
+  assert.equal(skipsGeneralLimit('/api/users/login'), false)
+  assert.equal(skipsGeneralLimit('/api/streamer'), false)
 })

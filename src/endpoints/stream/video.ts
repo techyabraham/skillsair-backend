@@ -2,7 +2,7 @@ import type { Endpoint, PayloadRequest } from 'payload'
 import { Readable } from 'node:stream'
 import { asyncHandler, getParam } from '../../middleware/validate.js'
 import { resolveAuthUser } from '../../middleware/authenticate.js'
-import { streamRateLimiter } from '../../lib/rate-limiter.js'
+import { streamPlayRateLimiter, streamRateLimiter } from '../../lib/rate-limiter.js'
 import { streamSecurityHeaders } from '../../middleware/security-headers.js'
 import { isValidPayloadId } from '../../utils/sanitize.js'
 import { getFileMetadata, streamFileRange, parseRangeHeader } from '../../lib/google-drive.js'
@@ -38,8 +38,12 @@ async function handler(req: PayloadRequest): Promise<Response> {
   const metadata = await getFileMetadata(driveFileId)
   const totalSize = Number(metadata.size)
   const range = parseRangeHeader(req.headers.get('range') ?? undefined, totalSize)
-  // A request from the first byte is a new play (seeks start later): counted for the quota alert.
-  if (range.start === 0) void notePlay()
+  // A request from the first byte is a new play (seeks start later): counted for the quota alert
+  // and against the learner's hourly plays.
+  if (range.start === 0) {
+    await streamPlayRateLimiter.check(req, user?.id)
+    void notePlay()
+  }
   const { stream, status } = await streamFileRange(driveFileId, range)
 
   const headers = new Headers()

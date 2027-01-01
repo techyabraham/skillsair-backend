@@ -17,12 +17,38 @@ function clientIpExpress(req: Request): string {
  * before requests are bridged into Payload (covers custom endpoints and Payload's
  * own native REST/GraphQL routes alike).
  */
+/**
+ * The bucket for a request: a signed-in learner's own session (hashed bearer token), else the IP.
+ * Many learners reach us from one address (mobile networks share IPs), so a per-IP budget alone
+ * let one busy network lock everyone on it out, videos first. A looser per-IP cap stays as a
+ * backstop for requests carrying a token, so made-up tokens can't get round the limit.
+ */
+export function generalRateLimitKeys(ip: string, authorization: string | null | undefined): Array<{ key: string; limit: number }> {
+  const token = /^Bearer\s+(\S{16,})$/i.exec(authorization ?? '')?.[1]
+  if (!token) return [{ key: `general:${ip}`, limit: GENERAL_LIMIT }]
+  const hash = crypto.createHash('sha256').update(token).digest('hex').slice(0, 24)
+  return [
+    { key: `general:user:${hash}`, limit: GENERAL_LIMIT },
+    { key: `general:ip-signed-in:${ip}`, limit: GENERAL_SIGNED_IN_IP_LIMIT },
+  ]
+}
+
+const GENERAL_LIMIT = 300
+const GENERAL_SIGNED_IN_IP_LIMIT = 3000
+
+/** Video and caption bytes have their own per-learner limits (below): a video is fetched in many pieces. */
+export function skipsGeneralLimit(path: string): boolean {
+  return path.startsWith('/api/stream/')
+}
+
 export function generalApiRateLimiter(req: Request, res: Response, next: NextFunction): void {
-  const limit = 300
   const windowSeconds = 15 * 60
-  const key = `general:${clientIpExpress(req)}`
-  checkRateLimit(key, limit, windowSeconds)
-    .then((result) => {
+  const buckets = generalRateLimitKeys(clientIpExpress(req), req.get('authorization'))
+  Promise.all(buckets.map((bucket) => checkRateLimit(bucket.key, bucket.limit, windowSeconds).then((result) => ({ ...result, ...bucket }))))
+    .then((results) => {
+      const result = results.find((item) => !item.allowed) ?? results[0]
+      if (!result) return next()
+      const { limit, key } = result
       res.setHeader('X-RateLimit-Limit', String(limit))
       res.setHeader('X-RateLimit-Remaining', String(result.remaining))
       if (!result.allowed) {
@@ -76,7 +102,13 @@ export function accountIdentity(email: string): string {
 export const paymentRateLimiter = createPayloadRateLimiter('payment', 20, 60 * 60)
 /** Coupon code checks, so codes cannot be guessed in bulk. */
 export const couponRateLimiter = createPayloadRateLimiter('coupon', 30, 15 * 60)
-export const streamRateLimiter = createPayloadRateLimiter('stream', 100, 60 * 60)
+/**
+ * Lesson videos: a browser fetches a video in many byte-range pieces (phones especially, and
+ * every seek), so pieces get a generous budget and only new plays (from the first byte) count
+ * towards the tighter one. The old 100 requests an hour cut learners off a few lessons in.
+ */
+export const streamRateLimiter = createPayloadRateLimiter('stream-pieces', 3000, 60 * 60)
+export const streamPlayRateLimiter = createPayloadRateLimiter('stream-plays', 200, 60 * 60)
 export const captionsRateLimiter = createPayloadRateLimiter('captions', 600, 60 * 60)
 // Quizzes: starts and submits are rare; autosave runs about every 5 seconds during an exam.
 export const quizStartRateLimiter = createPayloadRateLimiter('quiz-start', 30, 15 * 60)
