@@ -6,6 +6,7 @@ import { pulseAccount } from '../hooks/pulse-people.js'
 import { userCameFrom } from '../hooks/came-from.js'
 import { cameFromFields } from '../lib/came-from.js'
 import { resolveAuthUser } from '../middleware/authenticate.js'
+import { isAllAccessEmail } from '../lib/all-access.js'
 import { STUDIO_GROUP } from '../admin/studio-config.js'
 
 const isAdmin: FieldAccess = ({ req }) => {
@@ -116,6 +117,17 @@ export const Users: CollectionConfig = {
               type: 'checkbox',
               defaultValue: true,
               access: { create: isAdmin, update: isAdmin },
+            },
+            {
+              // Not stored: true for the all-access test account (ALL_ACCESS_EMAILS, src/lib/all-access.ts).
+              // The website reads it to show the test tools.
+              name: 'allAccess',
+              label: 'All-access test account',
+              type: 'checkbox',
+              virtual: true,
+              access: { create: () => false, update: () => false },
+              admin: { readOnly: true, description: 'Opens every programme, quiz and exam for testing. Set by the ALL_ACCESS_EMAILS setting, not here.' },
+              hooks: { afterRead: [({ siblingData }) => isAllAccessEmail((siblingData as { email?: unknown } | undefined)?.email)] },
             },
             {
               name: 'isStudent',

@@ -1,5 +1,6 @@
 import type { Payload } from 'payload'
 import { AppError } from '../types/index.js'
+import { isAllAccessUser } from './all-access.js'
 import { notStartedYet, subscriptionGivesAccess, type AccessSubscription } from './billing.js'
 
 /**
@@ -85,6 +86,8 @@ export async function bonusEligible(payload: Payload, studentId: number | string
 
 export async function requireCourseAccess(payload: Payload, studentId: number | string, courseId: number | string): Promise<void> {
   const course = await payload.findByID({ collection: 'courses', id: courseId, depth: 0, overrideAccess: true }).catch(() => null) as { isBonus?: boolean | null } | null
+  // The all-access test account opens every programme (src/lib/all-access.ts).
+  if (course && (await isAllAccessUser(payload, studentId))) return
   if (course?.isBonus) {
     if (await bonusEligible(payload, studentId)) return
     throw new AppError('INSUFFICIENT_PERMISSION', 'This free bonus course is open while you have a programme running, or once you have paid for at least two months.')

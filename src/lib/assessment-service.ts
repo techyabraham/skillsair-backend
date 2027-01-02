@@ -10,6 +10,7 @@ import { logger } from './logger.js'
 import { courseCompletion, refreshEnrollmentProgress, relationId, requireCourseAccess } from './course-access.js'
 import { attemptAllowance, attemptExpiry, drawQuestions, examSize, kindDefaults, optionOrder, scoreAttempt, toDisplayedIndexes, type QuizKind, type QuestionType } from './assessments.js'
 import { issueCertificate } from '../hooks/courses/afterComplete.js'
+import { isAllAccessUser } from './all-access.js'
 import { CACHE_KEYS, cachedJson, courseCacheGeneration } from './cache.js'
 
 const GRACE_MS = 30_000
@@ -153,6 +154,8 @@ function allowanceFor(settings: QuizSettings, attempts: AttemptDoc[], now: numbe
 async function assertEligible(payload: Payload, userId: number, quiz: QuizDoc, courseId: number | string): Promise<void> {
   await requireCourseAccess(payload, userId, courseId)
   if ((quiz.kind ?? 'chapter') !== 'final_exam') return
+  // The all-access test account opens the exam without finishing or buying the certificate.
+  if (await isAllAccessUser(payload, userId)) return
   if (!(await programmeComplete(payload, userId, courseId))) throw new AppError('INSUFFICIENT_PERMISSION', 'Finish every lesson and chapter quiz first. The final exam opens after that, once your certificate is paid for.')
   const entitlement = await findEntitlement(payload, userId, courseId)
   if (!entitlement) throw new AppError('CERTIFICATE_PURCHASE_REQUIRED', 'Get your certificate first: your ₦10,000 covers your final exam (retakes included) and your certificate when you pass.')
@@ -251,7 +254,8 @@ export async function startAttempt(payload: Payload, userId: number, quizId: num
   }
 
   const allowance = allowanceFor(settings, attempts, now)
-  if (!allowance.allowed) {
+  // The all-access test account can take any quiz again at any time.
+  if (!allowance.allowed && !(await isAllAccessUser(payload, userId))) {
     const opens = new Intl.DateTimeFormat('en-GB', { weekday: 'long', hour: 'numeric', minute: '2-digit', timeZone: 'Africa/Lagos' }).format(new Date(allowance.opensAt ?? now))
     throw new AppError('QUIZ_COOLDOWN', `You've used this round of attempts. Your next attempt opens ${opens} (WAT).`, { opensAt: new Date(allowance.opensAt ?? now).toISOString() })
   }
@@ -473,16 +477,19 @@ export async function courseAssessments(payload: Payload, userId: number, course
   const seconds = await courseSeconds(payload, courseId)
   const complete = await programmeComplete(payload, userId, courseId)
   const entitlement = await findEntitlement(payload, userId, courseId)
+  const allAccess = await isAllAccessUser(payload, userId)
   return {
     complete,
     certificate: entitlement ? { status: entitlement.status } : null,
+    ...(allAccess ? { allAccess: true } : {}),
     quizzes: quizzes.map((quiz) => {
       const settings = quizSettings(quiz, seconds)
       const mine = attempts.filter((attempt) => String(relationId(attempt.quiz)) === String(quiz.id))
       const allowance = allowanceFor(settings, mine, now)
+      const allowAll = allAccess
       const finished = mine.filter((attempt) => attempt.status !== 'in_progress')
       const best = finished.reduce<number | null>((max, attempt) => (max === null || (attempt.score ?? 0) > max ? attempt.score ?? 0 : max), null)
-      const examLock = settings.kind !== 'final_exam' ? null : !complete ? 'finish_programme' : !entitlement ? 'buy_certificate' : entitlement.status === 'passed' ? 'passed' : null
+      const examLock = settings.kind !== 'final_exam' || allAccess ? null : !complete ? 'finish_programme' : !entitlement ? 'buy_certificate' : entitlement.status === 'passed' ? 'passed' : null
       return {
         id: quiz.id,
         title: quiz.title,
@@ -496,8 +503,8 @@ export async function courseAssessments(payload: Payload, userId: number, course
         passed: allowance.alreadyPassed,
         bestScore: best,
         attempts: finished.length,
-        attemptsLeft: allowance.attemptsLeft,
-        nextAttemptAt: allowance.opensAt ? new Date(allowance.opensAt).toISOString() : null,
+        attemptsLeft: allowAll ? null : allowance.attemptsLeft,
+        nextAttemptAt: !allowAll && allowance.opensAt ? new Date(allowance.opensAt).toISOString() : null,
         inProgress: mine.some((attempt) => attempt.status === 'in_progress' && !(attempt.expiresAt && Date.parse(attempt.expiresAt) + GRACE_MS < now)),
         locked: examLock,
       }

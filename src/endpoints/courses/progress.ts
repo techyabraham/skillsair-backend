@@ -6,6 +6,7 @@ import { isValidPayloadId } from '../../utils/sanitize.js'
 import { AppError } from '../../types/index.js'
 import { getLessonCourse, refreshEnrollmentProgress, requireCourseAccess } from '../../lib/course-access.js'
 import { driveVideoSeconds, requiredWatchSeconds, roughLength } from '../../lib/lesson-viewing.js'
+import { isAllAccessUser } from '../../lib/all-access.js'
 import { logger } from '../../lib/logger.js'
 
 /**
@@ -51,7 +52,9 @@ async function handler(req: PayloadRequest): Promise<Response> {
     limit: 1,
   })
   const enrollment = enrollments.docs[0] as unknown as EnrollmentDoc | undefined
-  if (!enrollment) {
+  // The all-access test account has no enrolments, and marks lessons done without watching.
+  const allAccess = await isAllAccessUser(payload, user.id)
+  if (!enrollment && !allAccess) {
     throw new AppError('INSUFFICIENT_PERMISSION', 'You are not enrolled in this course')
   }
 
@@ -72,7 +75,7 @@ async function handler(req: PayloadRequest): Promise<Response> {
   // A stored length can be wrong (lessons imported from WordPress kept Tutor's): before refusing a
   // completion, check the video's real length on Drive and correct the lesson if it differs.
   const driveFileId = (lesson as { driveFileId?: string | null }).driveFileId
-  if (body.isCompleted && !existing?.isCompleted && duration > 0 && watchedSeconds < requiredWatchSeconds(duration) && driveFileId) {
+  if (!allAccess && body.isCompleted && !existing?.isCompleted && duration > 0 && watchedSeconds < requiredWatchSeconds(duration) && driveFileId) {
     const real = await driveVideoSeconds(driveFileId).catch(() => null)
     if (real && Math.abs(real - duration) > 1) {
       logger.info({ lessonId: Number(lessonId), from: duration, to: real }, 'lesson_duration_corrected')
@@ -82,7 +85,7 @@ async function handler(req: PayloadRequest): Promise<Response> {
       watchedSeconds = Math.max(previousSeconds, Math.min(added, Math.max(duration, previousSeconds)))
     }
   }
-  const required = requiredWatchSeconds(duration)
+  const required = allAccess ? 0 : requiredWatchSeconds(duration)
   const unmet = Boolean(body.isCompleted) && !existing?.isCompleted && watchedSeconds < required
 
   // Player heartbeats (every 30 s while a video plays, isCompleted false) only move watchedSeconds
@@ -121,7 +124,7 @@ async function handler(req: PayloadRequest): Promise<Response> {
   // The time just watched is saved above, so it counts next time; then say how much is left.
   if (unmet) throw notWatched(required - watchedSeconds)
 
-  const updatedEnrollment = heartbeat ? null : await refreshEnrollmentProgress(payload, enrollment.id, user.id, courseId)
+  const updatedEnrollment = heartbeat || !enrollment ? null : await refreshEnrollmentProgress(payload, enrollment.id, user.id, courseId)
 
   return sendSuccess({ progress: progressDoc, enrollment: updatedEnrollment })
 }

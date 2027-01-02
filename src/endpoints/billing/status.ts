@@ -5,6 +5,7 @@ import { relationId, requireCourseAccess } from '../../lib/course-access.js'
 import { graceEndsAt, manualAccessEndsAt, notStartedYet, type AccessSubscription } from '../../lib/billing.js'
 import { findRenewalPlan } from '../../lib/renewal.js'
 import { planCharge } from '../../lib/scholarship-tiers.js'
+import { isAllAccessUser } from '../../lib/all-access.js'
 import { AppError } from '../../types/index.js'
 
 /**
@@ -43,6 +44,8 @@ const ms = (value: unknown) => (value ? Date.parse(String(value)) : 0)
 
 async function handler(req: PayloadRequest): Promise<Response> {
   const user = await requireAuth(req)
+  // The all-access test account pays for nothing: no renewal or payment prompts.
+  if (await isAllAccessUser(req.payload, user.id)) return sendSuccess({ programmes: [], pending: [], needsAction: false })
   const payload = req.payload
   const now = Date.now()
 
