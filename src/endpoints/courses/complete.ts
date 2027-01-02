@@ -3,6 +3,7 @@ import { sendSuccess, asyncHandler, getParam } from '../../middleware/validate.j
 import { requireAuth } from '../../middleware/authenticate.js'
 import { isValidPayloadId } from '../../utils/sanitize.js'
 import { AppError } from '../../types/index.js'
+import { isAllAccessUser } from '../../lib/all-access.js'
 import { courseCompletion, requireCourseAccess } from '../../lib/course-access.js'
 
 interface EnrollmentDoc {
@@ -32,6 +33,11 @@ async function handler(req: PayloadRequest): Promise<Response> {
     limit: 1,
   })
   const enrollment = enrollments.docs[0] as unknown as EnrollmentDoc | undefined
+  // The all-access test account: a finished-looking answer, nothing saved (so no completion
+  // emails, certificate or metrics).
+  if (!enrollment && (await isAllAccessUser(payload, user.id))) {
+    return sendSuccess({ status: 'completed', progressPercent: 100, completedAt: new Date().toISOString(), allAccess: true })
+  }
   if (!enrollment) {
     throw new AppError('INSUFFICIENT_PERMISSION', 'You are not enrolled in this course')
   }
